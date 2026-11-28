@@ -48,6 +48,13 @@ reorganises it around projects instead of conversations:
   pixel — the display's own scaling is divided out —
   where a click on the image no longer closes the overlay and dragging pans it.
   Clicking the ground around it, or Escape, returns to the conversation.
+- **Pictures in a reply** — a reply may point at a picture by path,
+  `![caption](~/.local/share/opencode/artifacts/…/figure.png)` or an absolute
+  one, and the conversation draws it where the sentence puts it instead of only
+  inside the tool call that produced it. The file usually lives outside the
+  project, so the desktop app reads it and hands the page a data URL; the tilde
+  and `file://` are understood. Clicking it opens the lightbox like any other
+  picture.
 - **Conversation state dots** — every listed conversation carries a dot: red
   blocked, amber working, green done and not yet opened, grey idle. A project's
   own state is the most actionable of its conversations. In the all-projects half

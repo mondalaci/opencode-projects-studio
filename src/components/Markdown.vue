@@ -87,9 +87,23 @@ marked.use({
   },
 })
 
+/**
+ * DOMPurify's default scheme list, with `file:` added.
+ *
+ * A reply may name a local picture as `file:///home/…`, and the default policy
+ * drops the `src` as an unknown scheme before the thread can resolve it. The
+ * thread hands such a source to the main process and shows the returned data
+ * URL, so the renderer never loads a `file:` URL itself; this only lets the
+ * path through to be recognized.
+ */
+const ALLOWED_URI = /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|file):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i
+
 const html = computed(() => {
   const raw = marked.parse(props.text ?? "", { async: false }) as string
-  return DOMPurify.sanitize(raw, { ADD_ATTR: ["target", "rel"] })
+  return DOMPurify.sanitize(raw, {
+    ADD_ATTR: ["target", "rel"],
+    ALLOWED_URI_REGEXP: ALLOWED_URI,
+  })
 })
 
 /** Fence names that mean "no highlighting", which is what an unlabelled block means too. */
