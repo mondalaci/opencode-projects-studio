@@ -8,9 +8,9 @@ the [opencode-web-chat](https://github.com/mondalaci/opencode-web-chat) UI
 > name follows OpenCode's own convention for projects that build on it
 > (`opencode-*`); the app is an independent client for the opencode server.
 
-It keeps the whole chat experience — streaming Markdown, reasoning blocks, tool
-calls, permissions and questions — and reorganises it around projects instead of
-conversations:
+It keeps the whole chat experience — streaming Markdown (with typeset LaTeX
+formulas), reasoning blocks, tool calls, permissions and questions — and
+reorganises it around projects instead of conversations:
 
 - **Chats sidebar** — split in two. The top half lists the newest conversations
   of *every* project, newest first, each row naming the project it belongs to above

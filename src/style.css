@@ -458,6 +458,21 @@ a {
   height: auto;
 }
 
+/* A formula set on its own line: it keeps the rhythm of the paragraphs around it,
+   and one too wide for the column scrolls under its own bar rather than pushing
+   the conversation sideways. */
+.markdown .katex-display {
+  margin: 0.9em 0;
+  padding: 2px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+/* Alone in its paragraph — how a reply writes one — the formula's margin is the
+   whole gap, so the paragraph's own does not double it. */
+.markdown p > .katex-display:only-child {
+  margin: 0.2em 0 0.9em;
+}
+
 /*
  * highlight.js inside the message code blocks, which always sit on the dark
  * `--code-bg` surface, so one dark palette covers both themes.

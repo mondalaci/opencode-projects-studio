@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "katex/dist/katex.min.css"
 import { computed, createApp, onBeforeUnmount, onMounted, ref, watch, type App as VueApp } from "vue"
 import { marked, type TokenizerAndRendererExtension } from "marked"
 import DOMPurify from "dompurify"
@@ -6,6 +7,7 @@ import { openImage } from "@/stores/lightbox"
 import { desktopBridge } from "@/api/desktop"
 import hljs from "highlight.js/lib/common"
 import { MESSAGE_ID_HEADER, SESSION_ID, codeSpanLink, messageIdLink, sessionLink } from "@/utils/linkify"
+import { mathExtensions } from "@/utils/math"
 import PronunciationBlock from "./PronunciationBlock.vue"
 import { parsePronunciation } from "@/utils/pronunciation"
 
@@ -65,7 +67,9 @@ function linkExtension(
 }
 
 marked.use({
+  // A formula is claimed here too, before a `$` in the prose is taken for money.
   extensions: [
+    ...mathExtensions(),
     linkExtension("messageId", MESSAGE_ID_HEADER, messageIdLink),
     linkExtension("sessionId", SESSION_ID, sessionLink),
   ],
