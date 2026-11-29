@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { ChevronRight } from "lucide-vue-next"
-import type { SessionMessage } from "@/api/types"
+import type { AssistantToolBlock, SessionMessage } from "@/api/types"
 import MessageItem from "./MessageItem.vue"
 import Caret from "./Caret.vue"
 import Spinner from "./Spinner.vue"
@@ -38,6 +38,8 @@ interface Row {
   key: string
   /** Whether the row's steps are folded away. */
   compacted: boolean
+  /** Cards the compact view folds because the turn draws their picture. */
+  hiddenPictures: Set<AssistantToolBlock> | null
 }
 
 const rows = computed<Row[]>(() =>
@@ -48,6 +50,7 @@ const rows = computed<Row[]>(() =>
       summary: turn && turn.anchor === message.id ? stepSummary(turn) : null,
       key: turn?.key ?? "",
       compacted: !!turn && !opened.value.has(turn.key),
+      hiddenPictures: turn?.hidden.get(message.id) ?? null,
     }
   }),
 )
@@ -448,6 +451,7 @@ onMounted(() => {
               :caret="row.message.id === turnReply?.id"
               :latest="row.message.id === lastAssistantID"
               :compact="row.compacted"
+              :hidden-pictures="row.hiddenPictures"
             />
           </template>
 

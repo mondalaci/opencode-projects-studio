@@ -31,6 +31,11 @@ const props = defineProps<{
    * draw at all.
    */
   compact?: boolean
+  /**
+   * Tool cards the compact view folds away because the turn already shows their
+   * picture: the reply draws it, or a later call brought the same one back.
+   */
+  hiddenPictures?: Set<AssistantToolBlock> | null
 }>()
 
 /** The model list, for naming the model a message ran on. */
@@ -60,7 +65,13 @@ const userHtml = computed(() => (props.message.type === "user" && props.message.
 const content = computed(() => {
   if (props.message.type !== "assistant") return []
   const blocks = drawnBlocks(props.message)
-  return props.compact ? blocks.filter(readableBlock) : blocks
+  if (!props.compact) return blocks
+  return blocks.filter((block) => {
+    if (!readableBlock(block)) return false
+    // A card whose picture is already on screen in the reply — or shown by a
+    // later call — folds with the steps: the compact view draws it once.
+    return !(block.type === "tool" && props.hiddenPictures?.has(block))
+  })
 })
 
 /**

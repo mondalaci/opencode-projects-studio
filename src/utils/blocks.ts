@@ -1,5 +1,6 @@
 import type { AssistantBlock, AssistantMessage, AssistantToolBlock } from "@/api/types"
 import { composedMessage } from "./compose"
+import { isDataUrl } from "./file"
 
 /**
  * The blocks of an assistant message, as the thread draws them.
@@ -52,6 +53,13 @@ export function drawnBlocks(message: AssistantMessage): AssistantBlock[] {
  * is how it got here; the image is what there is to look at. Everything else that
  * is not a text block is a step: reasoning to be thought through, or a call to
  * watch.
+ *
+ * A picture is content only until the turn draws it itself. A reply that shows
+ * the picture — `![name](/home/…/name.png)` — makes the cards behind it repeats,
+ * one per read of a file the model was checking, and a compact view that kept
+ * them drew the same picture four times before the reply. `collapsedTurns` is
+ * what notices, and folds those cards with the steps; this predicate is about the
+ * block, which cannot see the rest of the turn.
  */
 export function readableBlock(block: AssistantBlock): boolean {
   if (block.type === "text") return true
@@ -64,4 +72,69 @@ function carriesImage(block: AssistantToolBlock): boolean {
   const current = block.state
   if (current.status !== "completed" && current.status !== "error") return false
   return (current.content ?? []).some((item) => item.type === "file" && item.mime.startsWith("image/"))
+}
+
+/**
+ * One picture, by the name of its file.
+ *
+ * The same screenshot reaches the thread two ways: the reply names it as a path
+ * in markdown, while the tool that read or made it reports inline bytes and a
+ * path beside them. The bytes are what the card draws, so they are no use for
+ * telling pictures apart; the path is, and its last segment is what both forms
+ * agree on. `data:` sources have no name at all — an inline picture cannot be the
+ * one a reply names — and are left out.
+ */
+function pictureName(source: string | null | undefined): string | null {
+  if (!source) return null
+  const value = source.trim()
+  if (!value || value.startsWith("data:")) return null
+  const path = value.replace(/^file:\/\//i, "").split(/[?#]/)[0]
+  const name = path.slice(path.lastIndexOf("/") + 1)
+  if (!name) return null
+  try {
+    return decodeURIComponent(name)
+  } catch {
+    return name
+  }
+}
+
+/** `![alt](src)` and `<img src="…">`: the two ways a reply shows a picture. */
+const MARKDOWN_PICTURE = /!\[[^\]]*\]\(\s*<?([^)\s>]+)/g
+const HTML_PICTURE = /<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi
+
+/** The pictures a message's own text draws, by name. */
+export function drawnPictures(text: string): string[] {
+  const names = new Set<string>()
+  for (const pattern of [MARKDOWN_PICTURE, HTML_PICTURE]) {
+    pattern.lastIndex = 0
+    for (const match of text.matchAll(pattern)) {
+      const name = pictureName(match[1])
+      if (name) names.add(name)
+    }
+  }
+  return [...names]
+}
+
+/**
+ * The pictures a tool's result carries, by the same names.
+ *
+ * The card draws a picture only from bytes or a URL, so a result reporting
+ * anything else — a file that went to disk without being shown — has none, and
+ * the card it belongs to has nothing to repeat.
+ */
+export function carriedPictures(block: AssistantToolBlock): string[] {
+  const current = block.state
+  if (current.status !== "completed" && current.status !== "error") return []
+  const names = new Set<string>()
+  for (const item of current.content ?? []) {
+    if (item.type !== "file" || !item.mime.startsWith("image/")) continue
+    if (!isDataUrl(item.uri) && !/^https?:/i.test(item.uri)) continue
+    // The path the file has, and the name a URL puts in its last segment: either
+    // is what a reply draws it by.
+    for (const source of [item.name, item.uri]) {
+      const name = pictureName(source)
+      if (name) names.add(name)
+    }
+  }
+  return [...names]
 }

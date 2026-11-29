@@ -1,5 +1,5 @@
-import type { AssistantMessage, SessionMessage } from "@/api/types"
-import { drawnBlocks, readableBlock } from "./blocks"
+import type { AssistantMessage, AssistantToolBlock, SessionMessage } from "@/api/types"
+import { carriedPictures, drawnBlocks, drawnPictures, readableBlock } from "./blocks"
 
 /**
  * A turn whose steps are collapsed, and what there is behind the summary line.
@@ -18,6 +18,18 @@ export interface CollapsedTurn {
   tools: number
   /** How many reasoning blocks are collapsed. */
   thoughts: number
+  /**
+   * Tool cards each message must not draw, by message id.
+   *
+   * A picture a tool returned is content while it is the only place that picture
+   * is. Once the reply draws the same picture, or a later call brings it back a
+   * second time — the model reading a file it just edited, again and again — the
+   * cards behind it are repetitions, and they fold with the steps they belong to.
+   * A message consults this to know which of its cards those are. The cards
+   * themselves rather than their pictures, because two cards in one message can
+   * show the same picture and only the earlier of them is the repeat.
+   */
+  hidden: Map<string, Set<AssistantToolBlock>>
 }
 
 /** "3 tool calls", "1 reasoning block", "2 tool calls, 1 reasoning block". */
@@ -51,25 +63,82 @@ export function collapsedTurns(messages: SessionMessage[], compact: boolean): Ma
 
   interface InProgress {
     key: string
-    /** Set by the first message with something to hide. */
-    anchor: string | null
-    tools: number
-    thoughts: number
     ids: string[]
-    /** Whether the turn has written anything the reader can read. */
-    readable: boolean
+    digests: Digest[]
   }
 
   let openedBy: string | null = null
   let turn: InProgress | null = null
 
-  /** File the turn away if it has something to hide behind a summary line. */
+  /**
+   * File the turn away if it has something to hide behind a summary line.
+   *
+   * What is hidden is decided here rather than message by message, because the
+   * pictures of a turn are not a message's own business: whether a card repeats
+   * one depends on the reply that may draw it, which can be several messages
+   * further on. The digests are still computed once per message and cached, so
+   * the walk costs the turns' counts, not their text.
+   */
   function close() {
-    if (turn && turn.anchor && turn.readable && (turn.tools || turn.thoughts)) {
-      const { key, anchor, tools, thoughts } = turn
-      for (const id of turn.ids) turns.set(id, { key, anchor, tools, thoughts })
-    }
+    const current = turn
     turn = null
+    if (!current) return
+    const { key, ids, digests } = current
+
+    /** Every picture the turn's own text draws, wherever in the turn it is. */
+    const drawn = new Set<string>()
+    for (const digest of digests) for (const name of digest.drawn) drawn.add(name)
+
+    /**
+     * The last card to carry each picture, by the ordinal of the card in the
+     * turn. A picture read once and then read again is the same picture; the
+     * last look at it is the one that matches what the turn settled on.
+     */
+    const last = new Map<string, number>()
+    let ordinal = 0
+    for (const digest of digests) {
+      for (const card of digest.pictures) {
+        for (const name of card.pictures) last.set(name, ordinal)
+        ordinal++
+      }
+    }
+
+    const hidden = new Map<string, Set<AssistantToolBlock>>()
+    let anchor: string | null = null
+    let tools = 0
+    let thoughts = 0
+    let readable = false
+
+    ordinal = 0
+    for (let index = 0; index < digests.length; index++) {
+      const digest = digests[index]
+      const id = ids[index]
+      tools += digest.tools
+      thoughts += digest.thoughts
+      readable = readable || digest.readable
+      let hides = digest.tools > 0 || digest.thoughts > 0
+      for (const card of digest.pictures) {
+        // Folded when this card has nothing of its own to show: every picture in
+        // it is either already drawn by the reply or carried again by a later
+        // card. A card with one repeated picture and one of its own stays as it
+        // is, so the picture no reply mentions is never lost.
+        const repeated = card.pictures.every((name) => drawn.has(name) || (last.get(name) ?? -1) > ordinal)
+        if (repeated) {
+          tools++
+          hides = true
+          let cards = hidden.get(id)
+          if (!cards) hidden.set(id, (cards = new Set()))
+          cards.add(card.block)
+        }
+        ordinal++
+      }
+      if (hides && !anchor) anchor = id
+    }
+
+    if (anchor && readable && (tools || thoughts)) {
+      const collapsed: CollapsedTurn = { key, anchor, tools, thoughts, hidden }
+      for (const id of ids) turns.set(id, collapsed)
+    }
   }
 
   for (const message of messages) {
@@ -80,14 +149,10 @@ export function collapsedTurns(messages: SessionMessage[], compact: boolean): Ma
     }
     if (message.type !== "assistant") continue
     if (!turn) {
-      turn = { key: openedBy ?? message.id, anchor: null, tools: 0, thoughts: 0, ids: [], readable: false }
+      turn = { key: openedBy ?? message.id, ids: [], digests: [] }
     }
-    const steps = digest(message)
     turn.ids.push(message.id)
-    if ((steps.tools || steps.thoughts) && !turn.anchor) turn.anchor = message.id
-    turn.tools += steps.tools
-    turn.thoughts += steps.thoughts
-    if (steps.readable) turn.readable = true
+    turn.digests.push(digest(message))
   }
   close()
   return turns
@@ -102,18 +167,45 @@ export function collapsedTurns(messages: SessionMessage[], compact: boolean): Ma
  * and looked up after that, instead of splitting and joining every block of
  * every turn again for each token that arrives.
  */
-const digests = new WeakMap<AssistantMessage, { tools: number; thoughts: number; readable: boolean }>()
+interface Digest {
+  tools: number
+  thoughts: number
+  readable: boolean
+  /** Pictures the message's own text draws, by name. */
+  drawn: string[]
+  /** Each picture-carrying tool block, with what it carries, in the order it appears. */
+  pictures: { block: AssistantToolBlock; pictures: string[] }[]
+}
 
-function digest(message: AssistantMessage) {
+const digests = new WeakMap<AssistantMessage, Digest>()
+
+function digest(message: AssistantMessage): Digest {
   const cached = digests.get(message)
   if (cached) return cached
+
   const blocks = drawnBlocks(message)
-  const hidden = blocks.filter((block) => !readableBlock(block))
-  const entry = {
-    tools: hidden.filter((block) => block.type === "tool").length,
-    thoughts: hidden.filter((block) => block.type === "reasoning").length,
-    readable: blocks.some(readableBlock),
+  const entry: Digest = { tools: 0, thoughts: 0, readable: false, drawn: [], pictures: [] }
+  const drawn = new Set<string>()
+  for (const block of blocks) {
+    if (block.type === "text") {
+      for (const name of drawnPictures(block.text)) drawn.add(name)
+      continue
+    }
+    if (block.type === "reasoning") {
+      entry.thoughts++
+      continue
+    }
+    if (!readableBlock(block)) {
+      entry.tools++
+      continue
+    }
+    // A picture the card draws is the one thing about it worth repeating later.
+    // A composed message is content of its own and carries no picture.
+    const pictures = carriedPictures(block)
+    if (pictures.length) entry.pictures.push({ block, pictures })
   }
+  entry.drawn = [...drawn]
+  entry.readable = blocks.some(readableBlock)
   digests.set(message, entry)
   return entry
 }
