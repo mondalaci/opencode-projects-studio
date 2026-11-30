@@ -107,6 +107,24 @@ export function useSessions() {
           ...sessions.value,
         ]
       }
+    } else if (type === "session.moved") {
+      // `session.moved` re-homes an open conversation: the same row stays on
+      // screen but names the project it now belongs to. The list it belongs in
+      // is reloaded by the caller, because it may have left or joined this
+      // project entirely.
+      const id = data.sessionID as string | undefined
+      const location = data.location as { directory?: string } | undefined
+      if (!id || !location?.directory) return
+      const index = sessions.value.findIndex((item) => item.id === id)
+      if (index === -1) return
+      const next = sessions.value.slice()
+      next[index] = {
+        ...next[index],
+        location: { ...next[index].location, ...location },
+        projectID: (data.projectID as SessionInfo["projectID"]) ?? next[index].projectID,
+        subpath: data.subpath as string | undefined,
+      }
+      sessions.value = next
     } else if (type === "session.deleted") {
       const id = (data.sessionID as string) ?? (data.info as { id?: string } | undefined)?.id
       if (id) {

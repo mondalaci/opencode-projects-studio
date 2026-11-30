@@ -39,7 +39,7 @@ export function useApp() {
   /** Load the conversation list and event stream for the current project. */
   async function loadScoped(client: NonNullable<typeof connection.client.value>) {
     await sessions.load(client, server.directory.value)
-    live.start(client)
+    live.start(client, { onSessionMoved: followSessionMove })
   }
 
   async function connect(info: InstanceInfo, credentials?: Credentials) {
@@ -233,6 +233,40 @@ export function useApp() {
     // every project at connect, which would boot every project's MCP fleet.
     await sessionState.reconcileProject(directory)
     return true
+  }
+
+  /**
+   * Adopt the project a conversation has been moved into.
+   *
+   * The message is published while the conversation may be running in front of
+   * the reader, so unlike a project switch this must not tear the conversation
+   * down: the messages already on screen stay, and only what is scoped to the
+   * project — the header, the project list, the catalogs and the source-control
+   * panel — is re-read for the new directory.
+   */
+  async function followSessionMove(sessionID: string, directory: string) {
+    const client = connection.client.value
+    if (!client) return
+    if (isRootDirectory(directory)) return
+    if (server.directory.value === directory) return
+    if (await server.locationMissing(client, directory)) {
+      projects.markMissing(directory)
+      showNotice(`${directory} no longer exists — its past conversations stay listed, but nothing new can run there.`)
+      return
+    }
+    projects.clearMissing(directory)
+    server.setDirectory(directory)
+    await server.load(client, connection.connected.value?.origin ?? "", directory)
+    await sessions.load(client, directory)
+    // The list read above carries the moved conversation; fold that full row
+    // into the sidebar since the event itself only names the new location.
+    const info = sessions.sessions.value.find((session) => session.id === sessionID)
+    if (info) {
+      recentChats.merge(info)
+      projects.setLatest(directory, info)
+    }
+    // The new project's pending permission/question lists scope its blocked dot.
+    await sessionState.reconcileProject(directory)
   }
 
   async function openProject(directory: string): Promise<boolean> {

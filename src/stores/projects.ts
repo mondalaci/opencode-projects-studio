@@ -320,7 +320,7 @@ export function useProjects() {
     return undefined
   }
 
-  /** Drop a deleted conversation from its project's recent list. */
+  /** Drop a deleted (or moved-away) conversation from its project's lists. */
   function forgetChat(sessionID: string) {
     let changed = false
     const next: Record<string, SessionInfo[]> = {}
@@ -333,6 +333,16 @@ export function useProjects() {
       }
     }
     if (changed) recent.value = next
+
+    // The project's newest conversation may be the one that just went away;
+    // fall back to the next entry of its recent list, if it has one.
+    const nextLatest = { ...latest.value }
+    for (const [directory, session] of Object.entries(latest.value)) {
+      if (session?.id !== sessionID) continue
+      nextLatest[directory] = (recent.value[directory] ?? []).find((item) => item.id !== sessionID) ?? null
+      changed = true
+    }
+    if (changed) latest.value = nextLatest
   }
 
   /** Forget everything cached for a project that no longer exists. */
@@ -481,6 +491,12 @@ export function useProjects() {
       const id = data.sessionID as string | undefined
       const title = data.title as string | undefined
       if (id && title) renameCached(dir, id, title)
+    } else if (type === "session.moved") {
+      // The conversation now belongs to another project, so no cached project
+      // may keep it. The caller re-reads the old and new project's lists, which
+      // is what puts the right newest conversation back on the old row.
+      const id = data.sessionID as string | undefined
+      if (id) forgetChat(id)
     } else if (type === "session.deleted") {
       const id = data.sessionID as string | undefined
       if (id) {

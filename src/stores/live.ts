@@ -58,6 +58,13 @@ let unloadHooked = false
 let focusHooked = false
 let activeClient: ServerClient | null = null
 let activeKey = ""
+/**
+ * Adopt a conversation that the server moved to another project.
+ *
+ * Registered by the app because following the move means switching everything
+ * scoped to the project, which is more than this store may do on its own.
+ */
+let sessionMovedHandler: ((sessionID: string, directory: string) => void) | null = null
 let role: "idle" | "leader" | "follower" = "idle"
 let controller: AbortController | null = null
 let pingTimer: ReturnType<typeof setInterval> | null = null
@@ -104,10 +111,14 @@ function apply(event: ServerEvent) {
   }
   lastEventAt.value = Date.now()
   const data = event.data
+  // Resolve the old directory before the stores re-home the session: a move
+  // changes both project rows, and the old one is only visible in the caches.
+  const moved = event.type === "session.moved" ? movedSession(event) : null
   sessions.applyEvent(event.type, data)
   projects.applyEvent(event.type, data, event.location?.directory)
   recentChats.applyEvent(event.type, data, event.location?.directory)
   chat.applyEvent(event.type, data)
+  if (moved) afterSessionMoved(moved)
 
   // A turn ending is the point the server has persisted the final messages, so
   // re-read them: streaming is best-effort and the persisted copy is canonical.
@@ -122,6 +133,51 @@ function apply(event: ServerEvent) {
   ) {
     scheduleReconcile()
   }
+}
+
+interface SessionMove {
+  sessionID: string
+  /** The directory the session was listed under before it moved. */
+  from?: string
+  /** The directory the payload says it now lives in. */
+  to: string
+}
+
+/** Read a `session.moved` frame into the two directories it touches. */
+function movedSession(event: ServerEvent): SessionMove | null {
+  const data = event.data
+  const sessionID = data?.sessionID as string | undefined
+  const location = data?.location as { directory?: string } | undefined
+  // The payload's location is the new one; the frame's own location can still
+  // name the old directory for routing, so it is only the fallback.
+  const to = location?.directory ?? event.location?.directory
+  if (!sessionID || !to) return null
+  const from =
+    sessions.sessions.value.find((session) => session.id === sessionID)?.location?.directory ??
+    projects.findSession(sessionID)?.location?.directory ??
+    recentChats.find(sessionID)?.location?.directory
+  return { sessionID, from, to }
+}
+
+function afterSessionMoved(move: SessionMove) {
+  const client = activeClient
+  if (!client) return
+  // Both project rows change: the old one loses its newest conversation, the
+  // new one may gain it. One bounded request each is cheaper and more honest
+  // than patching cached rows by hand.
+  if (move.from && move.from !== move.to) void projects.refreshOne(client, move.from)
+  void projects.refreshOne(client, move.to)
+  // The open conversation follows its project, so the header, the project list
+  // and the source-control panel do not stay pointed at the old directory. That
+  // path reads the new project's list itself; loading the old one here as well
+  // would race it.
+  if (sessions.currentID.value === move.sessionID) {
+    sessionMovedHandler?.(move.sessionID, move.to)
+    return
+  }
+  // A conversation that left or joined the open project changes its list.
+  const open = server.directory.value
+  if (open && (move.from === open || move.to === open)) void sessions.load(client, open).catch(() => {})
 }
 
 /** Debounced reconcile, so a burst of end events refetches once. */
@@ -339,14 +395,19 @@ function stop() {
   lastPingAt = 0
   live.value = false
   connecting.value = false
+  sessionMovedHandler = null
   seen.clear()
 }
 
 export function useLive() {
-  function start(client: ServerClient) {
+  function start(
+    client: ServerClient,
+    hooks: { onSessionMoved?: (sessionID: string, directory: string) => void } = {},
+  ) {
     stop()
     activeClient = client
     activeKey = keyFor(client)
+    sessionMovedHandler = hooks.onSessionMoved ?? null
 
     if (!supported) {
       becomeLeader()

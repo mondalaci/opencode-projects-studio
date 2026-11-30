@@ -102,6 +102,11 @@ export function useRecentChats() {
     if (next.length !== chats.value.length) chats.value = next
   }
 
+  /** A listed conversation, so a caller holding only its id can find its row. */
+  function find(sessionID: string): SessionInfo | undefined {
+    return chats.value.find((item) => item.id === sessionID)
+  }
+
   /** Drop every conversation of a project that no longer exists. */
   function forgetProject(directory: string) {
     const next = chats.value.filter((item) => sessionDirectory(item) !== directory)
@@ -138,6 +143,29 @@ export function useRecentChats() {
       return
     }
 
+    if (type === "session.moved") {
+      // The row keeps its place in the list but changes the project it names.
+      // `data.location` is the new location; the frame's own directory can be
+      // the old one, so the payload wins when both are present.
+      const location = data.location as { directory?: string } | undefined
+      const next = location?.directory ?? dir
+      if (!next || isRootDirectory(next)) return
+      if (!chats.value.some((item) => item.id === id)) return
+      chats.value = listed(
+        chats.value.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                location: { ...item.location, ...(location ?? {}), directory: next },
+                projectID: (data.projectID as SessionInfo["projectID"]) ?? item.projectID,
+                subpath: data.subpath as string | undefined,
+              }
+            : item,
+        ),
+      )
+      return
+    }
+
     if (type === "session.updated" || type === "session.renamed") {
       const title = data.title as string | undefined
       if (!title) return
@@ -166,5 +194,5 @@ export function useRecentChats() {
     loading.value = false
   }
 
-  return { chats: visible, loading, load, merge, forget, forgetProject, applyEvent, reset }
+  return { chats: visible, loading, load, merge, forget, forgetProject, find, applyEvent, reset }
 }

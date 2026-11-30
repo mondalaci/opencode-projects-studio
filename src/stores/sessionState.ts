@@ -339,6 +339,17 @@ export function useSessionState() {
         if (target) setBlocked(target, undefined)
         break
       }
+      // A moved conversation keeps its state but changes the project that owns
+      // it, so the tray row and any block's sweep directory follow it.
+      case "session.moved": {
+        if (!sessionID) break
+        const next = (data.location as { directory?: string } | undefined)?.directory ?? directory
+        if (!next) break
+        const entry = info.value[sessionID]
+        if (entry) info.value = { ...info.value, [sessionID]: { ...entry, directory: next } }
+        if (signals.value[sessionID]?.blockedReason) patch(sessionID, { blockedDirectory: next })
+        break
+      }
       default:
         break
     }
