@@ -273,6 +273,8 @@ let echoed = ""
  * A chip stands for its token: the token is not in the visible tree (the
  * thumbnail is), so it is written here instead, and its range recorded — that
  * range is what anchors the picture between the words when the message is sent.
+ * A zero-width space that holds a line open above a leading picture is dropped:
+ * it holds a caret, not words.
  */
 function serializeEditor(): { text: string; mentions: Mention[] } {
   const root = editor.value
@@ -281,7 +283,7 @@ function serializeEditor(): { text: string; mentions: Mention[] } {
   const mentions: Mention[] = []
   const walk = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      text += node.textContent ?? ""
+      text += (node.textContent ?? "").replace(/\u200b/g, "")
       return
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return
@@ -316,7 +318,7 @@ function textBeforeCaret(): string {
   const before = range.cloneRange()
   before.selectNodeContents(root)
   before.setEnd(range.startContainer, range.startOffset)
-  return before.toString().replace(/\u00a0/g, " ")
+  return before.toString().replace(/\u00a0/g, " ").replace(/\u200b/g, "")
 }
 
 /** The caret, the last one seen, or the end of the text. */
@@ -347,6 +349,24 @@ function placeCaretAtEnd() {
 }
 
 /**
+ * Give a picture that has no words above it an empty line to put the caret on.
+ *
+ * A picture is a block: the caret cannot sit directly before it unless a line
+ * box leads to it, so a leading picture would be impossible to type above. A
+ * zero-width space is that invisible line; the serializer drops it.
+ */
+function ensureLineBefore(node: Node) {
+  const prev = node.previousSibling
+  const empty = !prev || (prev.nodeType === Node.TEXT_NODE && (prev as Text).data === "")
+  const atom =
+    prev &&
+    prev.nodeType === Node.ELEMENT_NODE &&
+    ((prev as HTMLElement).dataset.kind === "image" || (prev as HTMLElement).tagName === "BR")
+  if (!empty && !atom) return
+  node.parentNode?.insertBefore(document.createTextNode("\u200b"), node)
+}
+
+/**
  * Put a node at the caret and leave the caret after it.
  *
  * `trailing` adds the space a chip needs so typing continues on the far side of
@@ -363,6 +383,9 @@ function insertAtCaret(node: Node, trailing = false) {
   fragment.append(node)
   if (tail) fragment.append(tail)
   range.insertNode(fragment)
+  if (node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).dataset.kind === "image") {
+    ensureLineBefore(node)
+  }
   const after = document.createRange()
   if (tail) {
     after.setStart(tail, 1)
@@ -437,16 +460,18 @@ function rebuildEditor() {
   }
   found.sort((a, b) => a.index - b.index)
 
-  const nodes: Node[] = []
+  const fragment = document.createDocumentFragment()
   let at = 0
   for (const { index, attachment } of found) {
     if (index < at) continue
-    if (index > at) nodes.push(document.createTextNode(value.slice(at, index)))
-    nodes.push(chipNode(attachment))
+    if (index > at) fragment.append(document.createTextNode(value.slice(at, index)))
+    const chip = chipNode(attachment)
+    fragment.append(chip)
+    if (isImage(attachment.mime)) ensureLineBefore(chip)
     at = index + attachment.token.length
   }
-  if (at < value.length) nodes.push(document.createTextNode(value.slice(at)))
-  root.replaceChildren(...nodes)
+  if (at < value.length) fragment.append(document.createTextNode(value.slice(at)))
+  root.replaceChildren(fragment)
   echoed = value
   syncMenu()
 }
