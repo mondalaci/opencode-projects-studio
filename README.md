@@ -25,7 +25,10 @@ reorganises it around projects instead of conversations:
   snapping, so the reorder is something the eye can follow.
   The bottom half lists only the open project's own conversations (the newest 50),
   under that project's name, below a hairline border that separates the two
-  halves. The divider between them drags to give either half more room
+  halves. Its header names the project in the same uppercase tracked accent
+  eyebrow the all-projects rows wear, but the rows stay one line and carry only
+  the subject — naming the same project on every row would just repeat the header
+  down the list. The divider between them drags to give either half more room
   (double-click evens them out, or focus it and use the arrows), and the share is
   remembered. The open project is chosen from the **project switcher** at the top
   of the bottom half (`Ctrl`+`R`, or `Alt`+`P`), which searches projects as it is
@@ -327,9 +330,10 @@ new-chat buttons float over the top of the chat lists, and a bare grip of the sa
 height across that row is the dragging surface there.
 
 The conversation pane's header names what is open in two parts: the project the
-conversation lives in, as a muted chip, and then the conversation's own title in
-the theme's strongest text. The chip is a different shape and weight on purpose,
-so a long project name and a long title never read as one run-on string.
+conversation lives in, as the same uppercase tracked accent eyebrow the chat rows
+wear, and then the conversation's own title in the theme's strongest text. The
+eyebrow keeps its label scale rather than growing into a chip or a heading of its
+own, so a long project name and a long title never read as one run-on string.
 
 Two consequences of dropping the frame are handled explicitly:
 

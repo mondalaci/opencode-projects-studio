@@ -230,7 +230,7 @@ async function addProject() {
       >
         <Folder :size="13" class="picker-folder" />
         <span class="picker-name">
-          <span class="picker-label">{{ label }}</span>
+          <span class="picker-label" :class="{ empty: !current }">{{ label }}</span>
           <ShortcutBadge placement="below" modifier="ctrl" key-label="R" />
         </span>
         <ChevronDown :size="13" class="picker-arrow" />
@@ -343,8 +343,20 @@ async function addProject() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
-  font-weight: 600;
+  /* The same eyebrow the chat rows wear above their subjects: the bottom half's
+     header names a project, so it says so the way every row does — uppercase,
+     tracked, in the accent colour — rather than as a second kind of heading. */
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.6;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--accent);
+}
+/* With no project open there is no project to name, so the placeholder does not
+   wear the label's colour as if it were one. */
+.picker-label.empty {
+  color: var(--text-faint);
 }
 .picker-arrow {
   flex: none;

@@ -621,8 +621,10 @@ onBeforeUnmount(() => {
   z-index: 1;
 }
 /* The header's subject, in two parts that read as different kinds of thing: the
-   project is a quiet chip, the conversation's own title is the loud line after
-   it. Sharing a row, the two never run together into one long string. */
+   project is the rows' own eyebrow — uppercase, tracked, in the accent colour —
+   and the conversation's own title is the loud line after it. The eyebrow keeps
+   its label weight here rather than growing into a chip or a heading of its own,
+   so the two never run together into one long string. */
 .heading {
   display: flex;
   align-items: center;
@@ -633,26 +635,21 @@ onBeforeUnmount(() => {
 .heading-project {
   flex: none;
   max-width: 38%;
-  padding: 1px 8px;
-  /* The chip has to hold its shape against the header's own tint, not just its
-     text against the chip: a hover-strength fill read as faint type in a hairline
-     ring, so it takes the raised-surface step and the stronger border, and its
-     label is the theme's full ink. It still sits behind the title, because that
-     one is 15px/600 against this 11.5px/500. */
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  background: var(--bg-active);
-  color: var(--text);
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 1.5;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.6;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--accent);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The chevron between the two parts: a breadcrumb mark, so the eyebrow reads as
+   the title's parent rather than as a prefix of the title itself. */
 .heading-sep {
   flex: none;
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-size: 12px;
 }
 .title {

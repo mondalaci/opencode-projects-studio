@@ -894,7 +894,9 @@ function onKeydown(event: KeyboardEvent) {
    own subject under it. The dot sits outside the pair, so the two lines share a
    left edge on their own. The eyebrow is a label rather than a second subject —
    its case and colour set it apart from the line below — and the accent makes
-   the project the row's wayfinding mark. */
+   the project the row's wayfinding mark. The open project's list below does not
+   repeat it: every row there belongs to the same project, which that half's
+   header names once, so its rows stay one line. */
 .chat-project {
   flex: 1;
   min-width: 0;
