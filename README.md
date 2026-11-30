@@ -603,8 +603,9 @@ come back at the first message.
 
 Selecting a project, or a conversation within one, puts the keyboard in the
 composer: choosing something is the start of typing in it. What has been typed —
-and what is attached — belongs to the project it was typed in, so switching
-projects parks it there and brings the other project's own text back.
+and what is attached — is shared by the whole app rather than parked per
+project, so switching projects or conversations leaves the text in place and it
+can be sent to whichever conversation is open when it is submitted.
 
 ## Syntax highlighting
 
