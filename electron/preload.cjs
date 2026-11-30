@@ -118,6 +118,20 @@ const webchatApi = {
 }
 
 /**
+ * Handoff: the launcher asks for a new conversation through the loopback
+ * endpoint, and the main process turns that into this push. The renderer owns
+ * creating the conversation, since only it has the opencode client and the
+ * model choice.
+ */
+const studioApi = {
+  onHandoff: (listener) => {
+    const wrapped = (_event, request) => listener(request)
+    ipcRenderer.on("studio:handoff", wrapped)
+    return () => ipcRenderer.removeListener("studio:handoff", wrapped)
+  },
+}
+
+/**
  * Audio lifecycle: the main process tells the renderer when the system has
  * resumed, because a long-lived AudioContext does not survive it. The renderer
  * rebuilds its chime context in response.
@@ -140,6 +154,7 @@ contextBridge.exposeInMainWorld("opencodeDesktop", {
   opencode: opencodeApi,
   tray: trayApi,
   webchat: webchatApi,
+  studio: studioApi,
   audio: audioApi,
   shell: shellApi,
   window: windowApi,

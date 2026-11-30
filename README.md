@@ -83,6 +83,12 @@ reorganises it around projects instead of conversations:
 - **Tray icon** — the same state rolled up across all projects into one badge,
   with a menu that jumps straight to the conversation that needs you; a project
   with several conversations worth showing becomes a submenu of them.
+- **Launcher handoff** — a local caller can start a conversation without
+  touching the app: a `POST /handoff?directory=…&query=…` to the loopback
+  endpoint (the one the web chat reports to, on `45998`) brings the window
+  forward, switches to that project and opens a new conversation with the query
+  already sent. x11launch's Enter is the caller this exists for; the reply `202`
+  means the request was taken, not that the turn has finished.
 
 Chat and diffs share the centre pane: opening a diff replaces the conversation
 until you go back (the `←` button or `Esc`).

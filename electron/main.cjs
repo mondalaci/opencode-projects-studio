@@ -62,11 +62,13 @@ const DEFAULT_HEIGHT = 940
 let tray = null
 
 /**
- * The endpoint the web chat app reports to, and the subscription that forwards
- * its picture to the renderer.
+ * The endpoint the web chat app reports to (and the launcher hands new
+ * conversations to), and the subscription that forwards its picture to the
+ * renderer.
  */
 let statusServer = null
 let detachStatus = null
+let detachHandoff = null
 
 /**
  * The renderer holds the tray rollup, so the web chat's picture is pushed to it
@@ -79,6 +81,23 @@ function broadcastStatus(picture) {
   for (const window of BrowserWindow.getAllWindows()) {
     if (!window.isDestroyed()) window.webContents.send("webchat:status", picture)
   }
+}
+
+/**
+ * A handed-off prompt is the reader asking for this window: raise it before the
+ * renderer starts working, so the conversation from the launcher is on screen
+ * rather than opened behind another application.
+ */
+function handOff(request) {
+  const [window] = BrowserWindow.getAllWindows()
+  if (!window || window.isDestroyed()) {
+    console.warn("[main] handoff arrived with no window to open it in")
+    return
+  }
+  if (window.isMinimized()) window.restore()
+  window.show()
+  window.focus()
+  window.webContents.send("studio:handoff", request)
 }
 
 /**
@@ -462,6 +481,7 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
     // other.
     statusServer = createStatusServer()
     detachStatus = statusServer.onChange((picture) => broadcastStatus(picture))
+    detachHandoff = statusServer.onHandoff((request) => handOff(request))
     await statusServer.start()
 
     let url = DEV_URL
@@ -511,6 +531,8 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
   app.on("will-quit", () => {
     detachStatus?.()
     detachStatus = null
+    detachHandoff?.()
+    detachHandoff = null
     statusServer?.stop()
     statusServer = null
   })

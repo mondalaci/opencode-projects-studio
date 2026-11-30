@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { X, ArrowDownToLine, CircleAlert, Check, Hash, Moon, MessageSquareText, Rows3, Sun } from "lucide-vue-next"
+import { desktopBridge } from "@/api/desktop"
 import type { AssistantMessage } from "@/api/types"
 import Sidebar from "./Sidebar.vue"
 import SourceControl from "./SourceControl.vue"
@@ -37,6 +38,9 @@ const { current, currentID } = app.sessions
 const { error, messages, isBusy, awaitingUser, contentBelow, requestScrollToBottom } = app.chat
 const { models, selectedModelInfo } = app.server
 const { newChat, cycleChat, cycleSession } = app
+
+/** The subscription to launcher handoffs, while the shell is mounted. */
+let stopHandoff: (() => void) | undefined
 
 /** The change row whose diff is open; while set, the diff replaces the chat. */
 const activeDiff = git.selection
@@ -393,12 +397,19 @@ onMounted(() => {
       void app.openSessionByID(sessionID)
     },
   })
+  // The launcher's Enter hands a prompt to the running window through the
+  // loopback endpoint; the main process pushes it here, where the opencode
+  // client already lives.
+  stopHandoff = desktopBridge()?.studio?.onHandoff((request) => {
+    void app.openHandoff(request)
+  })
   window.addEventListener("keydown", onKeyDown)
   window.addEventListener("keyup", onKeyUp)
   window.addEventListener("blur", onBlur)
   window.addEventListener("popstate", onPopState)
 })
 onBeforeUnmount(() => {
+  stopHandoff?.()
   git.stopPolling()
   stopFilter()
   window.removeEventListener("keydown", onKeyDown)

@@ -259,6 +259,26 @@ export interface DesktopWebChatApi {
 }
 
 /**
+ * A prompt handed to the window from outside — x11launch's Enter, for one.
+ *
+ * The caller names the project and the text; creating the conversation is the
+ * renderer's job, because that is where the opencode client and the model
+ * choice live.
+ */
+export interface StudioHandoff {
+  /** The project directory the conversation belongs to. */
+  directory: string
+  /** The prompt to send; empty means "just open a new conversation". */
+  query: string
+}
+
+/** Handoffs from the loopback endpoint, relayed by the main process. */
+export interface DesktopStudioApi {
+  /** Subscribe to handoffs; returns an unsubscribe function. */
+  onHandoff(listener: (request: StudioHandoff) => void): () => void
+}
+
+/**
  * Audio lifecycle. The main process knows when the system has resumed, which a
  * long-lived AudioContext cannot survive on its own, so it tells the renderer to
  * rebuild the chime's context.
@@ -310,6 +330,7 @@ export interface DesktopBridge {
   opencode: DesktopOpencodeApi
   tray: DesktopTrayApi
   webchat: DesktopWebChatApi
+  studio: DesktopStudioApi
   audio: DesktopAudioApi
   shell: {
     reveal(target: string): Promise<void>

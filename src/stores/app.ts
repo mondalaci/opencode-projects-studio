@@ -1,5 +1,5 @@
 import type { Credentials } from "@/api/client"
-import { desktopBridge } from "@/api/desktop"
+import { desktopBridge, type StudioHandoff } from "@/api/desktop"
 import type { InstanceInfo } from "@/api/discovery"
 import { isRootDirectory, sessionDirectory, type AssistantMessage, type ModelRef, type SessionInfo } from "@/api/types"
 import { useChat } from "./chat"
@@ -267,6 +267,30 @@ export function useApp() {
     }
     // The new project's pending permission/question lists scope its blocked dot.
     await sessionState.reconcileProject(directory)
+  }
+
+  /**
+   * Open a conversation handed in from outside the window — x11launch's Enter,
+   * arriving through the loopback endpoint.
+   *
+   * The project comes with the request rather than from whatever was on screen,
+   * so the prompt lands where the caller said. A new conversation is created for
+   * it even when the same project is already open: the request is "start this",
+   * not "add it to the one I was reading".
+   */
+  async function openHandoff(request: StudioHandoff): Promise<boolean> {
+    const client = connection.client.value
+    if (!client) return false
+    // A project whose folder is gone is refused — and explained — by the switch.
+    if (!(await switchProject(request.directory))) return false
+    const session = await newChat()
+    if (!session) {
+      showNotice("A new conversation could not be started there, so the handed-off prompt was dropped.")
+      return false
+    }
+    const text = request.query.trim()
+    if (text) await sendMessage(text)
+    return true
   }
 
   async function openProject(directory: string): Promise<boolean> {
@@ -667,6 +691,7 @@ export function useApp() {
     openSessionByID,
     openChat,
     openInitialSession,
+    openHandoff,
     newChat,
     sendMessage,
     runCommand,

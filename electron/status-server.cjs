@@ -1,11 +1,18 @@
 /**
- * The loopback status endpoint the web chat app reports to.
+ * The loopback endpoint behind the web chat's status dots and the launcher's
+ * handoff.
  *
  * A browser tab cannot be reached, so it pushes: it POSTs a small JSON report
- * whenever its conversations change, on a heartbeat, and once more as a beacon
- * as it unloads. This server is the receiving half — it validates what arrives,
- * remembers the newest report per tab and hands the whole picture to whoever is
- * listening (the main process, which forwards it to the renderer).
+ * (`/status`) whenever its conversations change, on a heartbeat, and once more
+ * as a beacon as it unloads. This server is the receiving half — it validates
+ * what arrives, remembers the newest report per tab and hands the whole picture
+ * to whoever is listening (the main process, which forwards it to the renderer).
+ *
+ * `/handoff` is the same idea in the other direction: a local caller such as
+ * x11launch asks for a new conversation, and the main process turns that into a
+ * conversation in the window. It takes its arguments in the query string
+ * (`?directory=…&query=…`), so the launcher can send the typed text through
+ * `%s` — already percent-encoded once — without ever pasting it into a shell.
  *
  * Freshness is decided here rather than in the renderer: a tab that crashes
  * never sends its beacon, so a report older than `EXPIRY_MS` is dropped. The
@@ -19,6 +26,7 @@
  * into nothing, which is harder to notice than a logged warning.
  */
 const http = require("node:http")
+const path = require("node:path")
 
 /** Must match `ENDPOINT` in the web app's `src/stores/studio.ts`. */
 const PREFERRED_PORT = 45998
@@ -45,6 +53,12 @@ const MAX_URL = 500
 
 const STATE_ORDER = ["blocked", "working", "done", "idle"]
 
+/**
+ * How long a handed-off prompt may be. Longer than any prompt a launcher window
+ * is meant to carry, and far shorter than a body this endpoint would buffer.
+ */
+const MAX_QUERY = 8_000
+
 function isState(value) {
   return typeof value === "string" && STATE_ORDER.includes(value)
 }
@@ -52,6 +66,21 @@ function isState(value) {
 /** A string off the wire, trimmed to length, or undefined when unusable. */
 function text(value, limit) {
   return typeof value === "string" && value ? value.slice(0, limit) : undefined
+}
+
+/**
+ * The handoff request in the query string: where the conversation should live
+ * and what it should say. A directory is required — a handoff with nowhere to go
+ * is a mistake, not a request to use whatever is open — while an empty query is
+ * fine, meaning "just open a new conversation there".
+ */
+function readHandoff(url) {
+  const directory = text(url.searchParams.get("directory")?.trim(), MAX_URL)
+  if (!directory || !path.isAbsolute(directory)) return null
+  return {
+    directory: path.normalize(directory),
+    query: (url.searchParams.get("query") ?? "").slice(0, MAX_QUERY),
+  }
 }
 
 /**
@@ -64,6 +93,7 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
   /** client id → the last accepted report. */
   const clients = new Map()
   const listeners = new Set()
+  const handoffListeners = new Set()
   let server = null
   let sweepTimer = null
 
@@ -182,6 +212,31 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
       send(res, 204, "")
       return
     }
+    if (url.pathname === "/handoff") {
+      if (req.method !== "POST") {
+        send(res, 405, JSON.stringify({ error: "method not allowed" }))
+        // Nothing is read from the body, but the socket still has to be drained
+        // before the answer is seen.
+        req.resume()
+        return
+      }
+      const request = readHandoff(url)
+      if (!request) {
+        send(res, 400, JSON.stringify({ error: "unusable handoff" }))
+        req.resume()
+        return
+      }
+      for (const listener of handoffListeners) {
+        try {
+          listener(request)
+        } catch (error) {
+          console.warn("[status] handoff listener failed:", error?.message ?? error)
+        }
+      }
+      send(res, 202, JSON.stringify({ ok: true, directory: request.directory }))
+      req.resume()
+      return
+    }
     if (url.pathname !== "/status") {
       send(res, 404, JSON.stringify({ error: "not found" }))
       return
@@ -268,6 +323,7 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
       server?.close()
       server = null
       clients.clear()
+      handoffListeners.clear()
     },
 
     /** The live picture, for the renderer's first paint and for a manual look. */
@@ -278,6 +334,16 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
       listeners.add(listener)
       listener(snapshot())
       return () => listeners.delete(listener)
+    },
+
+    /**
+     * Subscribe to handoff requests from `/handoff`; returns an unsubscribe
+     * function. The reply to the caller is not theirs to give — the request has
+     * been accepted once a listener has seen it.
+     */
+    onHandoff(listener) {
+      handoffListeners.add(listener)
+      return () => handoffListeners.delete(listener)
     },
   }
 }
