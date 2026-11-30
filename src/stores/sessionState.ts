@@ -10,7 +10,7 @@ import {
   conversationState,
   countsAsUnread,
   rollupProjects,
-  rollupTray,
+  rollupAttention,
   stateLabel,
   type ConversationState,
   type ProjectRollup,
@@ -20,9 +20,10 @@ import {
  * Live state for every conversation in every project.
  *
  * The v2 global event stream carries the events of all projects, tagged with
- * their location, so a single subscription keeps the sidebar dots and the tray
- * rollup current. The stream only reports changes, so a bounded poll re-reads
- * the global permission/form lists to repair anything missed while offline.
+ * their location, so a single subscription keeps the sidebar dots and the
+ * attention rollup current. The stream only reports changes, so a bounded poll
+ * re-reads the global permission/form lists to repair anything missed while
+ * offline.
  */
 
 const UNREAD_KEY = "opencode-projects-studio.unread-sessions"
@@ -63,7 +64,7 @@ interface SessionSignals {
   blockedDirectory?: string
 }
 
-/** A conversation a project's tray entry lists. */
+/** A conversation a project's attention entry lists. */
 export interface VisibleConversation {
   id: string
   title: string
@@ -81,10 +82,10 @@ const globalLive = ref(false)
  * Conversation id → title and directory, for conversations the recent list does
  * not hold.
  *
- * The tray shows every conversation that is recent *or* wants attention, and a
- * conversation that has been waiting since before
- * the window is exactly the one the recent list drops — so its name has to come
- * from somewhere. Anything this app has cached is read from the projects store;
+ * Attention considers every conversation that is recent *or* wants attention,
+ * and a conversation that has been waiting since before the window is exactly
+ * the one the recent list drops — so its name has to come from somewhere.
+ * Anything this app has cached is read from the projects store;
  * the rest is fetched once and remembered here.
  */
 const info = ref<Record<string, { title: string; directory: string; time: number }>>({})
@@ -340,7 +341,7 @@ export function useSessionState() {
         break
       }
       // A moved conversation keeps its state but changes the project that owns
-      // it, so the tray row and any block's sweep directory follow it.
+      // it, so the row and any block's sweep directory follow it.
       case "session.moved": {
         if (!sessionID) break
         const next = (data.location as { directory?: string } | undefined)?.directory ?? directory
@@ -748,9 +749,9 @@ export function useSessionState() {
   }
 
   /**
-   * The conversations a project's tray entry lists, newest first: the ones that
-   * changed recently, the project's newest, and anything that wants attention
-   * however long it has been waiting.
+   * The conversations a project's attention entry lists, newest first: the ones
+   * that changed recently, the project's newest, and anything that wants
+   * attention however long it has been waiting.
    *
    * The recent list is bounded and the newest is one row, so the only unbounded
    * part is the attention set — which is exactly what must not be lost, since a
@@ -792,13 +793,13 @@ export function useSessionState() {
     return map
   })
 
-  /** The conversations a project's tray entry lists, newest first. */
+  /** The conversations a project's attention entry lists, newest first. */
   function visibleFor(directory: string | null | undefined): VisibleConversation[] {
     if (!directory) return []
     return visibleByDirectory.value[directory] ?? []
   }
 
-  /** One rollup entry per project, for the tray. */
+  /** One rollup entry per project, for the attention policy. */
   const projectRollup = computed<ProjectRollup[]>(() =>
     rollupProjects(
       projects.entries.value.map((entry) => ({
@@ -815,14 +816,14 @@ export function useSessionState() {
     ),
   )
 
-  const trayRollup = computed(() => rollupTray(projectRollup.value))
+  const attentionRollup = computed(() => rollupAttention(projectRollup.value))
 
   return {
     signals,
     unread,
     globalLive,
     projectRollup,
-    trayRollup,
+    attentionRollup,
     visibleFor,
     stateFor,
     reasonFor,

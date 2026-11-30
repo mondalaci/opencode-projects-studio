@@ -975,7 +975,7 @@ function onKeydown(event: KeyboardEvent) {
 .project-head:hover .project-count {
   opacity: 0;
 }
-/* Conversation state: the traffic light that the tray badge rolls up. */
+/* Conversation state: the traffic light that attention rolls up. */
 .state-dot {
   flex: none;
   width: 7px;

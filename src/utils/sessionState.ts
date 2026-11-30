@@ -1,9 +1,10 @@
 /**
- * Conversation, project and tray state.
+ * Conversation, project and attention state.
  *
  * The signals come from different places (session status endpoint, the global
  * event stream, pending permission and question requests), so they are folded
- * into one small vocabulary here, with the precedence the tray rollup needs:
+ * into one small vocabulary here, with the precedence the attention rollup
+ * needs:
  *
  *   blocked > retry/error > working > done (unacknowledged) > idle
  *
@@ -11,7 +12,7 @@
  * about — and tested — without a server.
  */
 
-/** What a conversation shows in the sidebar, and what the tray summarises. */
+/** What a conversation shows in the sidebar, and what attention rolls up. */
 export type ConversationState = "blocked" | "working" | "done" | "idle"
 
 /** Most actionable first; the index doubles as the rank. */
@@ -36,7 +37,7 @@ export interface ConversationSignals {
   unread?: boolean
 }
 
-/** Human-readable reason, for the tray tooltip. */
+/** Human-readable reason, for the notification and the rollup. */
 export function stateLabel(state: ConversationState, signals: ConversationSignals = {}): string {
   if (state === "blocked") return signals.status === "offline" ? "offline" : "blocked"
   if (state === "working") return signals.status === "retry" ? "retrying" : "working"
@@ -107,7 +108,7 @@ export function rollupProjects(projects: ProjectInput[]): ProjectRollup[] {
   })
 }
 
-export interface TrayRollup {
+export interface AttentionRollup {
   state: ConversationState
   /** Across every project. */
   counts: Record<ConversationState, number>
@@ -117,10 +118,10 @@ export interface TrayRollup {
 }
 
 /**
- * Roll projects up into the tray: one state, the counts behind it, and how many
- * projects want attention.
+ * Roll projects up for attention: one state, the counts behind it, and how many
+ * projects want a human.
  */
-export function rollupTray(projects: ProjectRollup[]): TrayRollup {
+export function rollupAttention(projects: ProjectRollup[]): AttentionRollup {
   const counts = emptyCounts()
   for (const project of projects) {
     counts.blocked += project.counts.blocked
@@ -140,26 +141,6 @@ export function rollupTray(projects: ProjectRollup[]): TrayRollup {
     attention,
     projects: ranked,
   }
-}
-
-const GLYPH: Record<ConversationState, string> = {
-  blocked: "⚠",
-  working: "◐",
-  done: "✓",
-  idle: "○",
-}
-
-/** One line per project for the tray tooltip, `⚠ bipane — blocked`. */
-export function trayTooltip(rollup: TrayRollup, limit = 8): string {
-  const title = `OpenCode Projects Studio — ${rollup.counts.blocked} blocked, ${rollup.counts.working} working, ${rollup.counts.done} done`
-  const lines = rollup.projects
-    .filter((project) => project.state !== "idle")
-    .slice(0, limit)
-    .map((project) => {
-      const top = project.conversations[0]
-      return `${GLYPH[project.state]} ${project.name} — ${top?.reason ?? project.state}`
-    })
-  return lines.length ? [title, ...lines].join("\n") : title
 }
 
 /** Whether a conversation transition should reach the user right now. */

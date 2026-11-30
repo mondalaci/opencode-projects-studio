@@ -83,9 +83,10 @@ reorganises it around projects instead of conversations:
   tool calls fold behind one line naming what they hold, and the prompts and
   answers read as one piece. The line opens the turn again, in the order it
   happened.
-- **Tray icon** — the app's plain mark, with a menu that rolls the projects up
-  and jumps straight to the conversation that needs you; a project with several
-  conversations worth showing becomes a submenu of them.
+- **Attention, not a tray** — the app decides when to interrupt you: a chime,
+  and a desktop notification when the window is not in front. A bell in the top
+  bar mutes them and can play the chime once; clicking a notification opens the
+  conversation it named.
 - **Launcher handoff** — a local caller can start a conversation without
   touching the app: a `POST /handoff` to the loopback endpoint (the one the web
   chat reports to, on `45998`) brings the window forward, switches to that
@@ -221,9 +222,7 @@ build/
   icon-source.png    1024×1024 master of the app icon: opencode's own "oc"
                      letters over the folder, composed from the two sources
   icon.png           512×512 app icon, resized from icon-source.png — the file
-                     the window, the tray and the tab all use
-  tray.png           64×64 tray base icon: the same icon, resized (panels draw a
-                     ~20px slot, so a larger source downscales crisply on HiDPI)
+                     the window and the tab use
 public/
   icon.png           the same 512px icon, for the tab favicon (written by
                      `npm run icon`; the tab cannot reach outside the web root)
@@ -231,15 +230,15 @@ scripts/
   dev.mjs            Starts Vite, waits for the port, then launches Electron
 src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
   api/desktop.ts     Typed access to the preload bridge
-  stores/projects.ts One newest conversation per project, plus the recent list the tray rolls up
+  stores/projects.ts One newest conversation per project, plus the recent list attention rolls up
   stores/recentChats.ts  The all-projects chat list: one bounded session query, kept live by events
   stores/hiddenProjects.ts  The hidden-project list, read and written through the runtime config
   stores/git.ts      Source-control state: status polling, selection, diffs
   stores/layout.ts   Source-control panel width
   stores/reading.ts  The full / compact reading-view choice
   stores/desktopWindow.ts  Maximized state for the chromeless frame
-  stores/sessionState.ts   Visible conversation set per project, the tray state and the unread marks
-  stores/tray.ts     Rollup -> tooltip and menu
+  stores/sessionState.ts   Visible conversation set per project, the attention rollup and the unread marks
+  stores/attention.ts  Chime and desktop notification policy, plus the mute setting
   stores/find.ts     Find-in-conversation state (Ctrl+F)
   stores/filter.ts   The source-control filter's open state (Ctrl+P)
   stores/projectPicker.ts  The project switcher's open state (Ctrl+R, Alt+P)
@@ -266,7 +265,7 @@ src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
   utils/highlight.ts Syntax highlighting for the diff and file views
   utils/changeMap.ts Draws the diff's change map
   stores/lightbox.ts Which conversation image is enlarged, if any
-  utils/sessionState.ts  Pure state fold and tray rollup
+  utils/sessionState.ts  Pure state fold and attention rollup
 ```
 
 ### App icon
@@ -279,10 +278,10 @@ master is the file to edit — nothing generates it.
 Everywhere the app shows its logo it shows that same file. The instance picker
 imports `build/icon.png` directly, the tab loads `public/icon.png`
 (the copy `npm run icon` writes, since a page cannot reach outside the web root),
-the tray starts from `build/tray.png`, and the busy-tab spinner in
+and the busy-tab spinner in
 `src/stores/favicon.ts` draws the icon under its arc. There is no second drawing of
 the mark to keep in step: edit `build/icon-source.png`, run `npm run icon`, and the
-window, the dock, the tray, the picker and the tab all follow. The sidebar carries
+window, the dock, the picker and the tab all follow. The sidebar carries
 no copy of it — its top row belongs to the chat lists.
 
 To regenerate the PNGs (needs ImageMagick on `PATH`):
@@ -359,43 +358,35 @@ Two consequences of dropping the frame are handled explicitly:
   no reload or devtools accelerator either; for development, attach to the
   renderer with `--remote-debugging-port`.
 
-## Conversation state and the tray
+## Conversation state and attention
 
-The tray summarises every project, so you can tell whether anything needs you
-without the window in front — the icon stays the plain app mark, and the menu
-and tooltip carry the state. It rolls up in two steps:
+The rollup decides when the app interrupts you: a chime, and — when the window
+is not in front — a desktop notification. There is no tray icon and no badge.
+It rolls up in two steps:
 
 1. **Conversation** — from the `session.*` events (`session.execution.*`,
    `session.status`, `session.idle`) and the server's global pending lists.
 2. **Project** — the most actionable conversation wins:
    `blocked > retry/error > working > done (unacknowledged) > idle`.
-3. **Tray** — the same precedence across projects, plus the counts.
+3. **Attention** — the same precedence across projects, plus the counts.
 
-A project does not roll up from a single conversation. Its tray entry — and its
-submenu — lists every conversation that is *recent* or wants attention: anything
+A project does not roll up from a single conversation. Its attention entry
+considers every conversation that is *recent* or wants attention: anything
 that changed in the last 24 hours, plus anything blocked or finished-and-unopened
 however long it has been waiting, plus the project's newest conversation. A
-conversation that got a notification therefore keeps its line even after a newer
+conversation that got a notification therefore keeps its place even after a newer
 one arrives, and a project that has been sitting on an unanswered block still
 counts as needing you. The sidebar's all-projects half is the newest
 conversations across projects instead, so an idle one that has aged out of it is
 found through the search over conversations.
 
-The tray icon is the app's own mark, unchanged by the conversation states — the
-rollup shows in the menu and the tooltip instead. The tooltip carries the counts
-and the per-project breakdown; the menu repeats the counts and lists the
-projects, with an entry per conversation that is recent or wants attention.
-
-| Interaction | Behaviour |
-| --- | --- |
-| Left click | Toggle the window (where the platform delivers click events) |
-| Double click | Raise the window, showing the last active conversation |
-| Menu | The rollup, one entry per actionable project, a submenu when it lists several conversations, then Open / Mute notifications / Quit |
-
-On Linux the tray is an AppIndicator, which only really supports a menu: a left
-click opens the menu rather than toggling the window, so "Open OpenCode Projects
-Studio" is in the menu as well. Where the tray cannot be created at all, the app
-logs a warning and carries on without it.
+A bell in the window's top bar states whether the chime and the notifications
+are muted; its menu toggles them and plays the chime once, so the audio can be
+checked without waiting for a conversation to change. A notification is only
+raised for a blocked turn while the window is unfocused — questions and anything
+that arrives with the window in front chime, because a popup over the app the user
+is already looking at is only in the way. Clicking a notification raises the
+window and opens the conversation it names.
 
 "Done" is sticky-unread: a turn that finishes while you are not looking marks its
 conversation green, and opening it clears the mark. The set is kept in
@@ -408,7 +399,7 @@ you open it.
 ### The web chat app's conversations
 
 [OpenCode Chat](https://github.com/mondalaci/opencode-web-chat) — the browser UI
-for the same servers — reports its conversations here too, so one tray covers
+for the same servers — reports its conversations here too, so one attention policy covers
 both. Its tabs POST a small JSON report to a loopback endpoint this app's main
 process listens on:
 
@@ -433,7 +424,7 @@ Web chat conversations are shown, but kept visibly apart from studio's own:
 - **A line in the tooltip**, `OpenCode Chat — b blocked, w working, d done (n open)`.
 
 Nothing is *listed* or *counted* for a web chat conversation that is idle: the
-tray has nothing to say about those, and a hundred idle conversations would bury
+attention has nothing to say about those, and a hundred idle conversations would bury
 the one that does. Only the conversations with news cross the wire.
 
 The chime and the notification policy below covers these conversations on exactly
@@ -472,16 +463,16 @@ for a new finish.
 
 The audio context is rebuilt after a system resume or an audio device change: a
 USB headset that is re-enumerated on wake leaves the old context silent even
-though it still reports running. The tray's **Test sound** item plays the chime
+though it still reports running. The bell's **Test sound** item plays the chime
 on demand, so the audio can be checked without waiting for a conversation.
 
 ### How the state feed works
 
 One global event stream (`GET /api/event`) carries the events of *every* project,
 each tagged with its `location`, so a single subscription keeps all the rows and
-the tray menu current. A `BroadcastChannel` elects one leader tab to hold the stream
-and fan the events out, so several open tabs do not each open their own
-connection. Because a stream only reports changes, a bounded poll re-reads the
+the attention rollup current. A `BroadcastChannel` elects one leader tab to hold
+the stream and fan the events out, so several open tabs do not each open their
+own connection. Because a stream only reports changes, a bounded poll re-reads the
 pending-permission and pending-form lists of the projects that currently hold a
 blocked conversation, and reconnecting rebuilds the whole picture, to repair
 anything missed while offline.

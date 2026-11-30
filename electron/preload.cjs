@@ -81,21 +81,15 @@ const windowApi = {
 }
 
 /**
- * Tray bridge. The renderer describes the menu and tooltip; the main process
- * owns the tray, the notifications and the window actions.
+ * Attention bridge: the renderer decides when a conversation is worth a popup;
+ * the main process shows it and brings the named conversation back on click.
  */
-const trayApi = {
-  update: (payload) => ipcRenderer.invoke("tray:update", payload),
-  notify: (payload) => ipcRenderer.invoke("tray:notify", payload),
+const attentionApi = {
+  notify: (payload) => ipcRenderer.invoke("attention:notify", payload),
   onFocusSession: (listener) => {
     const wrapped = (_event, sessionID) => listener(sessionID)
-    ipcRenderer.on("tray:focus-session", wrapped)
-    return () => ipcRenderer.removeListener("tray:focus-session", wrapped)
-  },
-  onAction: (listener) => {
-    const wrapped = (_event, action) => listener(action)
-    ipcRenderer.on("tray:action", wrapped)
-    return () => ipcRenderer.removeListener("tray:action", wrapped)
+    ipcRenderer.on("attention:focus-session", wrapped)
+    return () => ipcRenderer.removeListener("attention:focus-session", wrapped)
   },
 }
 
@@ -152,7 +146,7 @@ contextBridge.exposeInMainWorld("opencodeDesktop", {
   dialog: dialogApi,
   config: configApi,
   opencode: opencodeApi,
-  tray: trayApi,
+  attention: attentionApi,
   webchat: webchatApi,
   studio: studioApi,
   audio: audioApi,

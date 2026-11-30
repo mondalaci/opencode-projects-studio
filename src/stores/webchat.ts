@@ -8,10 +8,11 @@ import { STATE_PRECEDENCE, worstState, type ConversationState } from "@/utils/se
  * The browser tabs push their state to a loopback endpoint in the main process,
  * which decides which of them are still alive and hands the picture over; all
  * that is left here is presenting it. Nothing in this store arranges for a
- * conversation to be announced — that is the tray's job, and it reads this.
+ * conversation to be announced — that is the attention policy's job, and it
+ * reads this.
  *
  * In a plain browser (no preload bridge) there is no endpoint to be told about,
- * so the picture simply stays empty and the tray is studio's own.
+ * so the picture simply stays empty and attention is studio's own.
  */
 
 /** One conversation, with the client that reported it. */
@@ -87,7 +88,7 @@ export function useWebChat() {
     )
   })
 
-  /** The tab as a whole, for the tray's change signature. */
+  /** The tab as a whole, for the attention policy's change signature. */
   const state = computed<ConversationState>(() =>
     worstState(conversations.value.map((conversation) => conversation.state)),
   )
@@ -95,7 +96,7 @@ export function useWebChat() {
   /**
    * How many conversations the tabs have open in total, with news or without.
    * The reported list holds only the ones with something to say, so this is what
-   * says how much of the web chat the tray is describing.
+   * says how much of the web chat attention is describing.
    */
   const open = computed(() => clients.value.reduce((sum, client) => sum + client.open, 0))
 

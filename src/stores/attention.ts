@@ -1,28 +1,23 @@
 import { computed, ref, watch } from "vue"
-import { desktopBridge, type TrayMenuItem } from "@/api/desktop"
+import { desktopBridge } from "@/api/desktop"
 import { useSessionState } from "./sessionState"
 import { useSessions } from "./sessions"
 import { useWebChat, type WebChatEntry } from "./webchat"
 import { playAttentionChime, playQuestionChime, prepareAudio, resetAudio } from "@/utils/chime"
-import {
-  QUESTION_REASON,
-  shouldAnnounce,
-  trayTooltip,
-  type ConversationState,
-} from "@/utils/sessionState"
+import { QUESTION_REASON, shouldAnnounce, type ConversationState } from "@/utils/sessionState"
 
 /**
- * The tray tooltip, menu and attention chime.
+ * Attention: the chime and the desktop notification.
  *
- * The renderer owns the rollup (it has the session state) and pushes two things
- * to the main process on every change: the tooltip and the menu. The main
- * process owns the tray object, the native notifications and bringing the
- * window forward. The tray icon itself is just the app's mark — it carries no
- * dots or counts, so the panel shows the same icon whatever the conversations
- * are doing.
+ * There is no tray and no badge. The renderer holds the session state, so it is
+ * the one that can tell a conversation has started waiting for a human; when
+ * that happens while the window is unfocused it plays a chime and asks the main
+ * process for a native popup. Clicking the popup comes back as "focus this
+ * conversation".
  *
  * The web chat app's conversations ride along: its tabs report to the main
- * process, which hands them here, and they share the menu and the chime policy.
+ * process, which hands them here, and they share the same chime and notification
+ * policy.
  */
 
 const MUTE_KEY = "opencode-projects-studio.mute"
@@ -51,14 +46,14 @@ function projectName(conversation: WebChatEntry): string {
   return folder || "OpenCode Chat"
 }
 
-export function useTray() {
+export function useAttention() {
   const state = useSessionState()
   const webchat = useWebChat()
   const sessions = useSessions()
 
   /** Conversations that did not need the user a moment ago. */
   let previousAttention = new Set<string>()
-  /** The first push only records the baseline; it does not announce it. */
+  /** The first pass only records the baseline; it does not announce it. */
   let seeded = false
 
   /**
@@ -79,126 +74,25 @@ export function useTray() {
    * baseline taken before them is empty: every unread finish — and every
    * waiting question — that loads a heartbeat later then looked like news, so a
    * reload sounded like a pile of conversations finishing at once. Until the
-   * window is over the tray records what it sees without announcing it.
+   * window is over the policy records what it sees without announcing it.
    */
   const BASELINE_SETTLE_MS = 2500
   const startedAt = Date.now()
 
   /**
-   * Everything the tray shows, flattened into one string to watch. Watching the
-   * pieces separately would miss a menu whose length stays the same while its
-   * labels change, which is the common case (a project going working -> done).
+   * What the attention policy reacts to, flattened into one string to watch.
+   * Watching the pieces separately would miss a change that leaves a count the
+   * same while the conversation behind it is a different one.
    */
   const signature = computed(() =>
     [
-      state.trayRollup.value.state,
-      state.trayRollup.value.attention,
+      state.attentionRollup.value.state,
+      state.attentionRollup.value.attention,
       webchat.state.value,
-      muted.value,
-      tooltip.value,
-      menu.value.map((item) => `${item.label ?? "-"}:${item.enabled === false ? 0 : 1}:${item.submenu?.length ?? 0}`).join("|"),
+      webchat.counts.value.blocked,
+      webchat.counts.value.done,
     ].join("\u0000"),
   )
-
-  /**
-   * The tooltip: studio's own conversations, and a line for the web chat app
-   * when its tabs have anything to report. An idle web chat says nothing — its
-   * line would only be noise in a tooltip nobody hovers to read "nothing".
-   */
-  const tooltip = computed(() => {
-    const base = trayTooltip(state.trayRollup.value)
-    const counts = webchat.counts.value
-    if (!webchatConversations.value.length) return base
-    const total = counts.blocked + counts.working + counts.done
-    if (!total) return base
-    return [
-      base,
-      `OpenCode Chat — ${counts.blocked} blocked, ${counts.working} working, ${counts.done} done (${webchat.open.value} open)`,
-    ].join("\n")
-  })
-
-  /** The web chat conversations worth a menu entry: anything not idle, newest state first. */
-  const webchatConversations = computed<WebChatEntry[]>(() =>
-    webchat.conversations.value.filter((conversation) => conversation.state !== "idle"),
-  )
-
-  const menu = computed<TrayMenuItem[]>(() => {
-    const rollup = state.trayRollup.value
-    const items: TrayMenuItem[] = [
-      {
-        label: `OpenCode — ${rollup.counts.blocked} blocked, ${rollup.counts.working} working, ${rollup.counts.done} done`,
-        enabled: false,
-      },
-      { type: "separator" },
-    ]
-
-    const actionable = rollup.projects.filter((project) => project.state !== "idle" || project.conversations.length)
-    if (!actionable.length) {
-      items.push({ label: "No projects connected", enabled: false })
-    }
-    for (const project of actionable.slice(0, 12)) {
-      const top = project.conversations[0]
-      const label = `${project.name} — ${top?.reason ?? project.state}`
-      // A project with a single conversation *is* that conversation, so the label
-      // is also the item. Several — the recent ones and the ones wanting
-      // attention — become a submenu, so each is reachable on its own.
-      if (project.conversations.length > 1) {
-        items.push({
-          label,
-          submenu: project.conversations.slice(0, 10).map((conversation) => ({
-            label: conversation.title,
-            sessionID: conversation.id,
-          })),
-        })
-      } else if (top) {
-        items.push({ label, sessionID: top.id })
-      } else {
-        items.push({ label: `${project.name} — no conversation`, enabled: false })
-      }
-    }
-
-    // The web chat app's own conversations, in their own section: they are a
-    // different application's, and clicking one opens the browser rather than
-    // this window.
-    const chat = webchatConversations.value
-    if (chat.length) {
-      const counts = webchat.counts.value
-      items.push(
-        { type: "separator" },
-        {
-          label: `OpenCode Chat — ${counts.blocked} blocked, ${counts.working} working, ${counts.done} done (${webchat.open.value} open)`,
-          enabled: false,
-        },
-      )
-      for (const conversation of chat.slice(0, 10)) {
-        const label = `${projectName(conversation)} — ${conversation.title} (${conversation.reason})`
-        // Without a usable URL there is nothing the click could do, so the entry
-        // states the fact and stays inert.
-        if (conversation.link) items.push({ label, url: conversation.link })
-        else items.push({ label, enabled: false })
-      }
-    }
-
-    items.push(
-      { type: "separator" },
-      { label: "Open OpenCode Projects Studio", action: "open" },
-      { label: muted.value ? "Unmute notifications" : "Mute notifications", action: "mute" },
-      { label: "Test sound", action: "test" },
-      { type: "separator" },
-      { label: "Quit", action: "quit" },
-    )
-    return items
-  })
-
-  /** Push the current tooltip and menu. */
-  async function push() {
-    if (!bridge?.tray) return
-    await bridge.tray.update({
-      tooltip: tooltip.value,
-      menu: menu.value,
-      muted: muted.value,
-    })
-  }
 
   /** Whether the window is hidden or simply not the focused window. */
   function unfocused() {
@@ -222,7 +116,7 @@ export function useTray() {
 
   /**
    * The conversations that want a human, from studio's own projects and from the
-   * web chat app's tabs — both apps' work ends up on one tray, so both are
+   * web chat app's tabs — both apps' work ends up on one chime, so both are
    * announced by the same policy.
    *
    * Keyed by conversation id, which is server-wide: a conversation open in both
@@ -230,7 +124,7 @@ export function useTray() {
    */
   function attentionWanted(): Map<string, Attention> {
     const wanted = new Map<string, Attention>()
-    for (const project of state.trayRollup.value.projects) {
+    for (const project of state.attentionRollup.value.projects) {
       for (const conversation of project.conversations) {
         // "Blocked" and "done but not opened" are the two states that want a
         // human; a conversation that is merely working does not.
@@ -309,7 +203,7 @@ export function useTray() {
       // already in front of the user, so a popup on top of it would only be in
       // the way.
       if (away && conversation.state === "blocked" && !question) {
-        void bridge?.tray?.notify({
+        void bridge?.attention?.notify({
           title: `${conversation.source} needs you`,
           body: `${conversation.title} — ${conversation.reason}`,
           sessionID: conversation.sessionID,
@@ -321,6 +215,11 @@ export function useTray() {
     seeded = true
   }
 
+  /**
+   * Mute or unmute the chime and the notifications. The setting is the app's,
+   * not the notification surface's, so it lives with the renderer and survives
+   * in `localStorage`.
+   */
   function toggleMute(next?: boolean) {
     muted.value = typeof next === "boolean" ? next : !muted.value
     try {
@@ -328,13 +227,16 @@ export function useTray() {
     } catch {
       /* storage unavailable */
     }
-    push()
+  }
+
+  /** Play the chime once, so the user can check the audio without waiting. */
+  function testSound() {
+    playAttentionChime()
   }
 
   /**
-   * Send the rollup whenever it changes, and react to the tray: menu clicks for
-   * the mute toggle, and "focus this conversation" from the menu or a
-   * notification.
+   * Start the attention policy, and follow a notification click back to its
+   * conversation.
    */
   function start(handlers: { onFocusSession?: (sessionID: string) => void } = {}) {
     // Unlock audio on the first interaction, for platforms that insist on one.
@@ -348,28 +250,14 @@ export function useTray() {
     // picture here; every change to it moves the signature above.
     webchat.start()
 
-    watch(
-      signature,
-      () => {
-        announce()
-        push()
-      },
-      { immediate: true },
-    )
+    watch(signature, () => announce(), { immediate: true })
 
-    bridge?.tray?.onAction((action) => {
-      if (action === "mute") toggleMute()
-      // A test from the tray: play the chime directly, so the user can check
-      // audio without waiting for a conversation to change.
-      if (action === "test") playAttentionChime()
-    })
-
-    bridge?.tray?.onFocusSession((sessionID) => {
+    bridge?.attention?.onFocusSession((sessionID) => {
       if (sessionID) handlers.onFocusSession?.(sessionID)
     })
   }
 
-  return { muted, tooltip, menu, push, start, toggleMute }
+  return { muted, start, toggleMute, testSound }
 }
 
-export type TrayStore = ReturnType<typeof useTray>
+export type AttentionStore = ReturnType<typeof useAttention>

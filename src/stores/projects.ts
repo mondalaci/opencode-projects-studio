@@ -9,7 +9,7 @@ import { useServer } from "./server"
  *
  * The project picker lists every project the server knows about, and opening one
  * needs a conversation to land on, so this store keeps one "latest session" per
- * project directory plus the ones that changed recently (which the tray rolls
+ * project directory plus the ones that changed recently (which attention rolls
  * up). Session events feed `applyEvent` so the state keeps tracking without a
  * refetch.
  */
@@ -19,9 +19,9 @@ const loading = ref(false)
 
 /**
  * How recently a conversation must have changed to stay on a project's recent
- * list, which is what the tray rolls up. Older conversations are still listed —
+ * list, which is what attention rolls up. Older conversations are still listed —
  * and still announced — when they want attention; the window is only what makes
- * an *idle* conversation old enough to drop out of the tray's rollup.
+ * an *idle* conversation old enough to drop out of the rollup.
  */
 export const RECENT_WINDOW_MS = 24 * 60 * 60 * 1000
 
@@ -29,9 +29,9 @@ export const RECENT_WINDOW_MS = 24 * 60 * 60 * 1000
  * Conversations read per project when the project list is filled.
  *
  * One bounded page per project is all the sidebar needs — the newest
- * conversation it opens on and the recent ones the tray rolls up — so a project
+ * conversation it opens on and the recent ones attention rolls up — so a project
  * with years of history costs no more than a fresh one. The size matches the
- * conversation list the app loads for the open project, so the tray and the
+ * conversation list the app loads for the open project, so attention and the
  * sidebar never disagree about which conversations are recent.
  */
 const LATEST_PAGE_SIZE = 50
@@ -39,7 +39,7 @@ const LATEST_PAGE_SIZE = 50
 /**
  * Root conversations of a project that changed recently, newest first.
  *
- * The tray lists these alongside the project's newest conversation, so a
+ * Attention considers these alongside the project's newest conversation, so a
  * conversation that got a notification does not disappear from view the moment a
  * newer one supersedes it. Bounded by `RECENT_WINDOW_MS`, which is what keeps an
  * idle conversation from standing in the rollup forever.
@@ -268,8 +268,8 @@ export function useProjects() {
   }
 
   /**
-   * Keep a conversation on its project's recent list, which is what the tray
-   * shows beyond the newest conversation.
+   * Keep a conversation on its project's recent list, which is what attention
+   * considers beyond the newest conversation.
    *
    * A conversation already listed is always merged in place — an event for it is
    * news whatever its age. One that is new to the list is only added when it
@@ -362,7 +362,7 @@ export function useProjects() {
 
   /**
    * Fetch every project's newest conversations, so each project knows the
-   * conversation opening it lands on and the recent ones the tray rolls up.
+   * conversation opening it lands on and the recent ones attention rolls up.
    *
    * The session endpoint is scoped by `directory`, so this is one bounded
    * request per project, capped to a handful in flight.

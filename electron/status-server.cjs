@@ -172,7 +172,7 @@ function readBody(req, limit) {
  * Keep the newest report per client, rejecting anything that is not shaped like
  * one. The endpoint is reachable by any process on this machine, so nothing that
  * arrives is trusted: a malformed report is dropped, and the fields that do
- * survive are bounded before they reach the tray.
+ * survive are bounded before they reach the attention policy.
  */
 function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) {
   /** client id → the last accepted report. */
@@ -202,7 +202,7 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
     }
   }
 
-  /** Fold a raw payload into the shape the tray consumes, or null when unusable. */
+  /** Fold a raw payload into the shape the attention policy consumes, or null when unusable. */
   function normalize(raw) {
     if (!raw || typeof raw !== "object") return null
     const client = text(raw.client, 64)
@@ -229,7 +229,7 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
       url: url && /^https?:\/\//i.test(url) ? url : "",
       at: Date.now(),
       // The number of conversations the tab has open, with news or without, so
-      // the tray can say how much of the window it is describing.
+      // attention can say how much of the window it is describing.
       open: Number.isFinite(raw.open) && raw.open > 0 ? Math.min(Math.floor(raw.open), 999) : cleaned.length,
       // The state of the tab as a whole is recomputed here rather than trusted:
       // it must agree with the conversations the tab actually sent.

@@ -15,11 +15,12 @@ import PromptDock from "./PromptDock.vue"
 import FileViewer from "./FileViewer.vue"
 import FindBar from "./FindBar.vue"
 import ImageLightbox from "./ImageLightbox.vue"
+import NotificationMenu from "./NotificationMenu.vue"
 import { useApp } from "@/stores/app"
 import { useFileViewer } from "@/stores/fileViewer"
 import { startFilter, stopFilter } from "@/stores/filter"
 import { useGit } from "@/stores/git"
-import { useTray } from "@/stores/tray"
+import { useAttention } from "@/stores/attention"
 import { attachments, draft, requestComposerFocus } from "@/stores/draft"
 import { openRequests, requestOpen, requestPromptStep, setHeldModifier, shortcutKeys, togglePronunciation } from "@/stores/shortcuts"
 import { openProjectPicker, toggleProjectPicker } from "@/stores/projectPicker"
@@ -33,7 +34,7 @@ import { formatConversationDate, formatConversationDateTime, formatCost, formatT
 const app = useApp()
 const git = useGit()
 const fileViewer = useFileViewer()
-const tray = useTray()
+const attention = useAttention()
 const { current, currentID } = app.sessions
 const { error, messages, isBusy, awaitingUser, contentBelow, requestScrollToBottom } = app.chat
 const { models, selectedModelInfo } = app.server
@@ -391,8 +392,8 @@ function onPopState() {
 onMounted(() => {
   applySidebarWidth()
   applyScmWidth()
-  // Tray clicks (and notification clicks) open the conversation they name.
-  tray.start({
+  // A notification click opens the conversation it names.
+  attention.start({
     onFocusSession: (sessionID) => {
       void app.openSessionByID(sessionID)
     },
@@ -476,6 +477,11 @@ onBeforeUnmount(() => {
             <Sun v-if="theme === 'dark'" :size="16" />
             <Moon v-else :size="16" />
           </button>
+          <NotificationMenu
+            :muted="attention.muted.value"
+            @toggle="attention.toggleMute()"
+            @test="attention.testSound()"
+          />
           <button
             class="app-btn"
             :class="{ active: sessionCopied }"

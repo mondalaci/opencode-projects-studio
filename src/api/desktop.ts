@@ -127,38 +127,21 @@ export interface FileImageResult {
   size?: number
 }
 
-/** One entry of the tray menu, as sent to the main process. */
-export interface TrayMenuItem {
-  label?: string
-  type?: "normal" | "separator"
-  enabled?: boolean
-  /** Clicking this entry focuses the conversation with this id. */
-  sessionID?: string
-  /** Clicking this entry opens this http(s) URL, for a conversation the browser owns. */
-  url?: string
-  /** Built-in action for the fixed entries at the bottom of the menu. */
-  action?: "open" | "mute" | "quit" | "test"
-  submenu?: TrayMenuItem[]
-}
-
-export interface TrayUpdate {
-  tooltip: string
-  menu: TrayMenuItem[]
-  muted: boolean
-}
-
-/** Tray icon, its menu, and the notifications behind them. */
-export interface DesktopTrayApi {
-  update(payload: TrayUpdate): Promise<void>
+/**
+ * Desktop attention: the popup for a conversation that wants a human.
+ *
+ * There is no tray or badge — the notification is the only native surface, and
+ * clicking it brings the conversation it names back.
+ */
+export interface DesktopAttentionApi {
   /**
    * A desktop notification. `sessionID` focuses a studio conversation when the
    * notification is clicked; `url` opens a web chat conversation in the browser
    * instead, since the browser owns that one.
    */
   notify(payload: { title: string; body: string; sessionID?: string; url?: string }): Promise<void>
-  /** Tray clicks that only the main process can turn into window actions. */
+  /** A notification clicked in the main process; names the conversation. */
   onFocusSession(listener: (sessionID: string) => void): () => void
-  onAction(listener: (action: "open" | "mute" | "test") => void): () => void
 }
 
 /** Workspace files, for the incremental file search. */
@@ -248,7 +231,7 @@ export interface WebChatPicture {
   clients: WebChatClient[]
 }
 
-/** Conversation state reported by the web chat app, on its way to the tray. */
+/** Conversation state reported by the web chat app, on its way to the attention policy. */
 export interface DesktopWebChatApi {
   /** The current picture, for a renderer that has just loaded. */
   current(): Promise<WebChatPicture | null>
@@ -337,7 +320,7 @@ export interface DesktopBridge {
   dialog: DesktopDialogApi
   config: DesktopConfigApi
   opencode: DesktopOpencodeApi
-  tray: DesktopTrayApi
+  attention: DesktopAttentionApi
   webchat: DesktopWebChatApi
   studio: DesktopStudioApi
   audio: DesktopAudioApi

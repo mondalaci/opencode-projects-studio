@@ -79,8 +79,8 @@ export function useApp() {
       const switched = target && target !== server.directory.value ? await switchProject(target) : false
       if (!switched) await loadScoped(client)
 
-      // One global stream keeps every project's conversation state (and the tray
-      // rollup) current, not just the active project's.
+      // One global stream keeps every project's conversation state (and the
+      // attention rollup) current, not just the active project's.
       sessionState.start(client)
 
       await openInitialSession()

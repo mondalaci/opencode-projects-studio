@@ -14,7 +14,7 @@ const git = require("./git.cjs")
 const files = require("./files.cjs")
 const opencodeDb = require("./opencode-db.cjs")
 const runtimeConfig = require("./runtime-config.cjs")
-const { createTrayManager } = require("./tray.cjs")
+const { createNotifier } = require("./notifications.cjs")
 const { startStaticServer } = require("./static-server.cjs")
 const { createStatusServer } = require("./status-server.cjs")
 
@@ -41,12 +41,6 @@ const DIST = path.join(ROOT, "dist")
 const CONFIG_FILE = path.join(ROOT, "public", "opencode-projects-studio.json")
 /** The app icon: the "OCP studio" lockup, cut from build/icon-source.png. */
 const ICON = path.join(ROOT, "build", "icon.png")
-/**
- * Tray-sized version of the mark — the icon's cog alone. Linux panels expect
- * roughly 16-24px and some hosts (Cinnamon's tray applet among them) show
- * nothing at all for a full-size window icon.
- */
-const TRAY_ICON = path.join(ROOT, "build", "tray.png")
 const DEV_URL = process.env.KPS_DEV_URL || ""
 /** Optional path: render a screenshot of the first window and exit. */
 const CAPTURE_PATH = process.env.KPS_CAPTURE || ""
@@ -58,8 +52,8 @@ const BACKGROUND = "#1e1e1e"
 const DEFAULT_WIDTH = 1480
 const DEFAULT_HEIGHT = 940
 
-/** The tray, once the app is ready. */
-let tray = null
+/** The desktop notifier, once the app is ready. */
+let notifier = null
 
 /**
  * The endpoint the web chat app reports to (and the launcher hands new
@@ -71,12 +65,11 @@ let detachStatus = null
 let detachHandoff = null
 
 /**
- * The renderer holds the tray rollup, so the web chat's picture is pushed to it
- * rather than kept here. A renderer that has just loaded has missed every earlier
- * push — reloading the UI would otherwise blank the web chat section until the
- * next heartbeat
- * — so it also pulls the current picture when it starts (see the
- * `webchat:status-current` handler below).
+ * The renderer holds the attention rollup, so the web chat's picture is pushed
+ * to it rather than kept here. A renderer that has just loaded has missed every
+ * earlier push — reloading the UI would otherwise blank the web chat section
+ * until the next heartbeat — so it also pulls the current picture when it starts
+ * (see the `webchat:status-current` handler below).
  */
 function broadcastStatus(picture) {
   for (const window of BrowserWindow.getAllWindows()) {
@@ -321,9 +314,9 @@ function registerIpc() {
     if (typeof target === "string" && target) return shell.openPath(target)
   })
 
-  // The renderer describes the menu and tooltip; the tray is native.
-  ipcMain.handle("tray:update", (_event, payload) => tray?.update(payload))
-  ipcMain.handle("tray:notify", (_event, payload) => tray?.notify(payload))
+  // The renderer decides when a conversation is worth interrupting for; the
+  // notification itself is native.
+  ipcMain.handle("attention:notify", (_event, payload) => notifier?.notify(payload))
 
   // A renderer that has just started asks for the web chat picture, so a reload
   // does not blank the web chat section until the next heartbeat. The push and the pull use
@@ -504,21 +497,12 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
     // macOS ignores the window `icon` option; the dock icon is set separately.
     if (process.platform === "darwin" && app.dock && ICON_IMAGE) app.dock.setIcon(ICON_IMAGE)
 
-    const window = createWindow(url)
+    createWindow(url)
 
-    // The tray is the app's plain mark; only its menu and tooltip follow the
-    // renderer's state.
-    try {
-      const base = fs.existsSync(TRAY_ICON) ? TRAY_ICON : ICON
-      tray = createTrayManager({ iconPath: base, getWindow: () => window })
-      tray.ensure()
-      console.log(`[main] tray created from ${base}`)
-    } catch (error) {
-      // Some desktops have no tray host (no StatusNotifier/KDE/AppIndicator); the
-      // app itself must still work there.
-      console.warn("[main] tray unavailable:", error?.message ?? error)
-      tray = null
-    }
+    // Notifications are the only native attention surface left: the window names
+    // the conversation and the renderer decides when it is worth a popup. The
+    // notifier resolves the window each time, so reopening one keeps it working.
+    notifier = createNotifier({ getWindow: () => BrowserWindow.getAllWindows()[0] })
 
     app.on("activate", () => {
       if (!BrowserWindow.getAllWindows().length) createWindow(url)
@@ -526,12 +510,12 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
   })
 
   app.on("window-all-closed", () => {
-    tray?.destroy()
-    tray = null
     if (process.platform !== "darwin") app.quit()
   })
 
   app.on("will-quit", () => {
+    notifier?.destroy()
+    notifier = null
     detachStatus?.()
     detachStatus = null
     detachHandoff?.()
