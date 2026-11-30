@@ -265,11 +265,22 @@ export interface DesktopWebChatApi {
  * renderer's job, because that is where the opencode client and the model
  * choice live.
  */
+export interface StudioHandoffFile {
+  mime: string
+  name?: string
+  /** The bytes as a data: URL — the only form a launcher can hand over. */
+  dataUrl: string
+  /** Where the file sits in `query`, so it lands between its words. */
+  mention?: { start: number; end: number; text: string }
+}
+
 export interface StudioHandoff {
   /** The project directory the conversation belongs to. */
   directory: string
   /** The prompt to send; empty means "just open a new conversation". */
   query: string
+  /** Pictures carried with the prompt, anchored into `query` by their mentions. */
+  files?: StudioHandoffFile[]
 }
 
 /** Handoffs from the loopback endpoint, relayed by the main process. */

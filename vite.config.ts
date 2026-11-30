@@ -15,6 +15,12 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 5273,
     strictPort: true,
+    // The Google Photos broker is shared with the web chat (which supervises it
+    // on 4174). The packaged app proxies this path through its static server, so
+    // the renderer always talks to its own origin.
+    proxy: {
+      "/photos-api": { target: `http://127.0.0.1:${process.env.PHOTOS_BROKER_PORT ?? "4174"}` },
+    },
   },
   build: {
     target: "es2022",

@@ -102,7 +102,7 @@ function withDeadline(signal: AbortSignal | undefined, timeoutMs: number) {
 
 export interface PromptInput {
   text?: string
-  files?: Array<{ uri: string; name?: string }>
+  files?: Array<{ uri: string; name?: string; mention?: { start: number; end: number; text: string } }>
   agents?: Array<{ name: string }>
   skills?: Array<{ id: string; name: string }>
   metadata?: Record<string, unknown>

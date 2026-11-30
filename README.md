@@ -87,11 +87,15 @@ reorganises it around projects instead of conversations:
   with a menu that jumps straight to the conversation that needs you; a project
   with several conversations worth showing becomes a submenu of them.
 - **Launcher handoff** — a local caller can start a conversation without
-  touching the app: a `POST /handoff?directory=…&query=…` to the loopback
-  endpoint (the one the web chat reports to, on `45998`) brings the window
-  forward, switches to that project and opens a new conversation with the query
-  already sent. x11launch's Enter is the caller this exists for; the reply `202`
-  means the request was taken, not that the turn has finished.
+  touching the app: a `POST /handoff` to the loopback endpoint (the one the web
+  chat reports to, on `45998`) brings the window forward, switches to that
+  project and opens a new conversation with the prompt already sent. The older
+  `?directory=…&query=…` form carries text; a JSON body
+  (`{directory, text, files:[{mime, name, dataUrl, mention}]}`) also carries
+  pictures, each anchored into the text by its mention, so a launcher can hand
+  over a prompt with images between its words. x11launch's Enter is the caller
+  this exists for; the reply `202` means the request was taken, not that the
+  turn has finished.
 
 Chat and diffs share the centre pane: opening a diff replaces the conversation
 until you go back (the `←` button or `Esc`).
@@ -239,6 +243,9 @@ src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
   stores/find.ts     Find-in-conversation state (Ctrl+F)
   stores/filter.ts   The source-control filter's open state (Ctrl+P)
   stores/projectPicker.ts  The project switcher's open state (Ctrl+R, Alt+P)
+  stores/photos.ts   The Google Photos picker's flow and status
+  api/photos.ts      Client for the local Photos broker (shared with the web chat)
+  utils/mentions.ts  Splits a prompt at its file mentions, for inline pictures
   components/
     ChatsPanel.vue        The split sidebar: all projects' chats above, the open project's chats below
     ProjectPicker.vue     The bottom half's project switcher, and the Add project entry
@@ -618,6 +625,23 @@ composer: choosing something is the start of typing in it. What has been typed �
 and what is attached — is shared by the whole app rather than parked per
 project, so switching projects or conversations leaves the text in place and it
 can be sent to whichever conversation is open when it is submitted.
+
+**Pictures sit in the text.** The composer is a contenteditable field, not a
+textarea with a strip under it: a pasted screenshot, a file chosen with the
+paperclip, a dropped image or a photo picked from Google Photos lands at the
+caret as a full picture on its own line, between the paragraphs written before
+and after it. It is larger than a thumbnail and nothing sits beside it; the × in
+its corner removes it. The message is still the v2 shape — text plus file parts —
+but each file carries a `mention` range naming the token it replaced, so the
+conversation draws it back at the same place.
+
+Google Photos is reached through the **broker the web chat supervises**
+(`server/photos-broker.mjs`, loopback 4174, sharing its OAuth keys and refresh
+token). This app does not start a second one: the Vite dev server proxies
+`/photos-api` to it, and the packaged app's static server does the same. When the
+broker is not running the button is simply absent. The picking itself opens in
+the browser — Google's Picker API needs a real tab for consent — and the picked
+bytes come back as ordinary attachments.
 
 ## Syntax highlighting
 

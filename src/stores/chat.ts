@@ -26,7 +26,7 @@ export type ChatStatus = { type: "idle" } | { type: "busy" } | { type: "retry"; 
 
 export interface SendInput {
   text: string
-  files?: Array<{ mime: string; url: string; filename?: string }>
+  files?: Array<{ mime: string; url: string; filename?: string; mention?: { start: number; end: number; text: string } }>
   model?: ModelRef | null
   agent?: string
 }
@@ -407,7 +407,7 @@ export function useChat() {
       if (input.agent) await client.setAgent(sessionID, input.agent, { directory })
       const body: PromptInput = {
         text: input.text,
-        files: input.files?.map((file) => ({ uri: file.url, name: file.filename })),
+        files: input.files?.map((file) => ({ uri: file.url, name: file.filename, mention: file.mention })),
       }
       const sent = await client.prompt(sessionID, body, { directory })
       // Show the message immediately, under the id the server gave it, so the
@@ -424,6 +424,7 @@ export function useChat() {
           name: file.filename,
           data: parseDataUrl(file.url)?.data,
           source: { type: "inline" },
+          mention: file.mention,
         })),
         time: { created: Date.now() },
       }

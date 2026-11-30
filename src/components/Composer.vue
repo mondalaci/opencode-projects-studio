@@ -1,13 +1,23 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue"
-import { ArrowUp, FileText, Paperclip, Square, TriangleAlert, X } from "lucide-vue-next"
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import { ArrowUp, Images, Paperclip, Square, TriangleAlert } from "lucide-vue-next"
 import SlashMenu from "./SlashMenu.vue"
 import ShortcutBadge from "./ShortcutBadge.vue"
 import ModelSelector from "./ModelSelector.vue"
 import VariantSelector from "./VariantSelector.vue"
+import Spinner from "./Spinner.vue"
 import { useApp } from "@/stores/app"
-import { addFile, attachments, clearAttachments, composerFocusRequest, draft, removeAttachment } from "@/stores/draft"
+import {
+  addFile,
+  attachments,
+  clearAttachments,
+  composerFocusRequest,
+  draft,
+  removeAttachment,
+  type Attachment,
+} from "@/stores/draft"
 import { openImage } from "@/stores/lightbox"
+import { usePhotos } from "@/stores/photos"
 import { useServer } from "@/stores/server"
 import { useMcp } from "@/stores/mcp"
 import { requestOpen } from "@/stores/shortcuts"
@@ -28,6 +38,7 @@ const { sending, isBusy, awaitingUser, pendingForms } = app.chat
 const { abort, compact, newChat, renameSession, replyForm, runCommand, sendMessage } = app
 const { commands, directory, selectedModelInfo, selectedModelVariants } = useServer()
 const mcp = useMcp()
+const photos = usePhotos()
 
 /**
  * Open the MCP servers dialog, which is the one command here that needs the
@@ -39,7 +50,8 @@ function openMcpServers() {
   mcp.show(client, directory.value ?? undefined)
 }
 
-const textarea = ref<HTMLTextAreaElement | null>(null)
+/** The editor is a contenteditable box: pictures live among the words. */
+const editor = ref<HTMLDivElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const dragging = ref(false)
 /** A typed answer to a pending question is in flight. */
@@ -51,13 +63,6 @@ const attachmentsUnsupported = () =>
   attachments.value.length > 0 &&
   selectedModelInfo.value != null &&
   !(selectedModelInfo.value.capabilities?.input ?? []).some((kind) => kind === "image" || kind === "file")
-
-function resize() {
-  const el = textarea.value
-  if (!el) return
-  el.style.height = "auto"
-  el.style.height = `${Math.min(el.scrollHeight, 320)}px`
-}
 
 /**
  * The pending question this composer can answer, if any.
@@ -155,9 +160,7 @@ const slashItems = computed(() => rankSlashCommands(slash.value ?? "", slashRows
  * the same text leaves it where it was.
  */
 function syncMenu() {
-  const el = textarea.value
-  if (!el) return
-  const next = slashQuery(el.value.slice(0, el.selectionStart ?? 0)) ?? null
+  const next = slashQuery(textBeforeCaret()) ?? null
   if (next === slash.value) return
   slash.value = next
   slashSelected.value = 0
@@ -185,18 +188,16 @@ function acceptCommand(index = slashSelected.value) {
   slash.value = null
   if (!choice.insert) {
     draft.value = ""
-    void nextTick(resize)
+    void nextTick(() => editor.value?.focus())
     void choice.run?.("")
     return
   }
-  const text = `${choice.display} `
-  draft.value = text
+  draft.value = `${choice.display} `
   void nextTick(() => {
-    resize()
-    const el = textarea.value
+    const el = editor.value
     if (!el) return
     el.focus()
-    el.setSelectionRange(text.length, text.length)
+    placeCaretAtEnd()
   })
 }
 
@@ -251,10 +252,372 @@ async function renameCurrent(title: string) {
   await renameSession(sessionID, title.trim(), directory.value)
 }
 
+/* ------------------------------ inline editor ---------------------------- */
+
+/** One file's place in the serialized text. */
+interface Mention {
+  id: string
+  start: number
+  end: number
+  text: string
+}
+
+/** The last caret seen inside the editor, restored when a button stole focus. */
+let savedRange: Range | null = null
+/** What the editor last wrote to `draft`, so the watcher can ignore its echo. */
+let echoed = ""
+
+/**
+ * Walk the editor's DOM into the text the prompt carries.
+ *
+ * A chip stands for its token: the token is not in the visible tree (the
+ * thumbnail is), so it is written here instead, and its range recorded — that
+ * range is what anchors the picture between the words when the message is sent.
+ */
+function serializeEditor(): { text: string; mentions: Mention[] } {
+  const root = editor.value
+  if (!root) return { text: "", mentions: [] }
+  let text = ""
+  const mentions: Mention[] = []
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      text += node.textContent ?? ""
+      return
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return
+    const element = node as HTMLElement
+    const id = element.dataset.attId
+    if (id) {
+      const attachment = attachments.value.find((item) => item.id === id)
+      if (attachment) {
+        const start = text.length
+        text += attachment.token
+        mentions.push({ id, start, end: text.length, text: attachment.token })
+      }
+      return
+    }
+    if (element.tagName === "BR") {
+      text += "\n"
+      return
+    }
+    for (const child of element.childNodes) walk(child)
+  }
+  for (const child of root.childNodes) walk(child)
+  return { text, mentions }
+}
+
+/** The editor's text up to the caret, with no attachment tokens. */
+function textBeforeCaret(): string {
+  const root = editor.value
+  const selection = window.getSelection()
+  if (!root || !selection?.rangeCount) return ""
+  const range = selection.getRangeAt(0)
+  if (!root.contains(range.startContainer)) return ""
+  const before = range.cloneRange()
+  before.selectNodeContents(root)
+  before.setEnd(range.startContainer, range.startOffset)
+  return before.toString().replace(/\u00a0/g, " ")
+}
+
+/** The caret, the last one seen, or the end of the text. */
+function currentRange(): Range {
+  const root = editor.value
+  if (!root) return document.createRange()
+  const selection = window.getSelection()
+  if (selection?.rangeCount && root.contains(selection.getRangeAt(0).startContainer)) {
+    return selection.getRangeAt(0)
+  }
+  if (savedRange && root.contains(savedRange.startContainer)) return savedRange
+  const range = document.createRange()
+  range.selectNodeContents(root)
+  range.collapse(false)
+  return range
+}
+
+function placeCaretAtEnd() {
+  const root = editor.value
+  if (!root) return
+  const range = document.createRange()
+  range.selectNodeContents(root)
+  range.collapse(false)
+  const selection = window.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(range)
+  savedRange = range.cloneRange()
+}
+
+/**
+ * Put a node at the caret and leave the caret after it.
+ *
+ * `trailing` adds the space a chip needs so typing continues on the far side of
+ * the picture rather than inside its element.
+ */
+function insertAtCaret(node: Node, trailing = false) {
+  const root = editor.value
+  if (!root) return
+  const range = currentRange()
+  root.focus()
+  range.deleteContents()
+  const tail = trailing ? document.createTextNode(" ") : null
+  const fragment = document.createDocumentFragment()
+  fragment.append(node)
+  if (tail) fragment.append(tail)
+  range.insertNode(fragment)
+  const after = document.createRange()
+  if (tail) {
+    after.setStart(tail, 1)
+  } else {
+    after.setStartAfter(node)
+  }
+  after.collapse(true)
+  const selection = window.getSelection()
+  selection?.removeAllRanges()
+  selection?.addRange(after)
+  savedRange = after.cloneRange()
+  onEditorInput()
+}
+
+/**
+ * The chip that stands for an attachment in the text.
+ *
+ * It is inert to editing — the caret steps over it as one unit — and has no
+ * text of its own, so the editor's visible text and the prompt's text stay the
+ * same apart from the token the serializer writes.
+ */
+function chipNode(attachment: Attachment): HTMLElement {
+  const chip = document.createElement("span")
+  chip.className = "composer-att"
+  chip.contentEditable = "false"
+  chip.dataset.attId = attachment.id
+  chip.dataset.kind = isImage(attachment.mime) ? "image" : "file"
+  if (!isImage(attachment.mime)) chip.dataset.name = attachment.filename
+  chip.title = isImage(attachment.mime)
+    ? `${attachment.filename} — double-click to enlarge`
+    : attachment.filename
+
+  if (isImage(attachment.mime)) {
+    const image = document.createElement("img")
+    image.src = attachment.url
+    image.alt = attachment.filename
+    image.addEventListener("dblclick", (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      openImage(attachment.url, attachment.filename)
+    })
+    chip.append(image)
+  }
+
+  const remove = document.createElement("button")
+  remove.type = "button"
+  remove.className = "composer-att-remove"
+  remove.title = `Remove ${attachment.filename}`
+  remove.setAttribute("aria-label", `Remove ${attachment.filename}`)
+  remove.addEventListener("mousedown", (event) => event.preventDefault())
+  remove.addEventListener("click", (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    chip.remove()
+    removeAttachment(attachment.id)
+    onEditorInput()
+    editor.value?.focus()
+  })
+  chip.append(remove)
+  return chip
+}
+
+/** Rebuild the visible editor from the draft and its attachments. */
+function rebuildEditor() {
+  const root = editor.value
+  if (!root) return
+  const value = draft.value
+  const found: Array<{ index: number; attachment: Attachment }> = []
+  for (const attachment of attachments.value) {
+    const index = value.indexOf(attachment.token)
+    if (index >= 0) found.push({ index, attachment })
+  }
+  found.sort((a, b) => a.index - b.index)
+
+  const nodes: Node[] = []
+  let at = 0
+  for (const { index, attachment } of found) {
+    if (index < at) continue
+    if (index > at) nodes.push(document.createTextNode(value.slice(at, index)))
+    nodes.push(chipNode(attachment))
+    at = index + attachment.token.length
+  }
+  if (at < value.length) nodes.push(document.createTextNode(value.slice(at)))
+  root.replaceChildren(...nodes)
+  echoed = value
+  syncMenu()
+}
+
+/**
+ * Write the editor's state back to the shared draft and prune attachments whose
+ * chips the reader deleted (selecting a chip and pressing Backspace, say).
+ */
+function onEditorInput() {
+  const { text, mentions } = serializeEditor()
+  const alive = new Set(mentions.map((mention) => mention.id))
+  if (attachments.value.some((attachment) => !alive.has(attachment.id))) {
+    attachments.value = attachments.value.filter((attachment) => alive.has(attachment.id))
+  }
+  echoed = text
+  draft.value = text
+  syncMenu()
+}
+
+/** Insert one already-attached file at the caret. */
+function insertAttachment(attachment: Attachment) {
+  // A picture takes its own line; the space after it is where the caret goes so
+  // typing continues below it. A file chip is a word in the text and does too.
+  insertAtCaret(chipNode(attachment), true)
+}
+
+/** Attach a picked, pasted or dropped file and put it where the caret was. */
+async function insertFiles(files: ArrayLike<File> | null | undefined) {
+  if (!files) return
+  for (const file of Array.from(files)) {
+    const attachment = await addFile(file)
+    if (attachment) insertAttachment(attachment)
+  }
+  editor.value?.focus()
+}
+
+function pickFiles() {
+  // Clicking the button takes the selection with it; the saved range is the
+  // caret the picture will land on when the dialog returns.
+  fileInput.value?.click()
+}
+
+function onFilePicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  void insertFiles(input.files)
+  input.value = ""
+}
+
+/** A file pasted from the clipboard, or an image pasted as markup. */
+function pastedFiles(data: DataTransfer | null): File[] {
+  if (!data) return []
+  const files: File[] = []
+  for (let i = 0; i < data.items.length; i++) {
+    const item = data.items[i]
+    if (item.kind !== "file") continue
+    const file = item.getAsFile()
+    if (file) files.push(file)
+  }
+  if (files.length || !data.getData) return files
+  // Some sources put a copied image only in the HTML flavour. Take its first
+  // data: image so Ctrl+V from a picture viewer is not a dead key.
+  const html = data.getData("text/html")
+  if (!html) return files
+  const parsed = new DOMParser().parseFromString(html, "text/html")
+  const source = parsed.querySelector('img[src^="data:image/"]')?.getAttribute("src")
+  if (source) {
+    const match = /^data:([^;,]+);base64,(.*)$/s.exec(source)
+    if (match) {
+      try {
+        const binary = atob(match[2])
+        const bytes = new Uint8Array(binary.length)
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+        files.push(new File([bytes], `pasted-image-${Date.now()}.${match[1].split("/")[1] || "png"}`, { type: match[1] }))
+      } catch {
+        /* not decodable; paste the text instead */
+      }
+    }
+  }
+  return files
+}
+
+function onPaste(event: ClipboardEvent) {
+  const files = pastedFiles(event.clipboardData)
+  if (files.length) {
+    event.preventDefault()
+    void insertFiles(files)
+    return
+  }
+  // Plain text is inserted as a text node so newlines stay newlines and no
+  // markup from the source survives into the prompt.
+  const text = event.clipboardData?.getData("text/plain")
+  if (text) {
+    event.preventDefault()
+    insertAtCaret(document.createTextNode(text))
+  }
+}
+
+function onDrop(event: DragEvent) {
+  dragging.value = false
+  const point = (event as DragEvent & { clientX: number; clientY: number })
+  const range = (
+    document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null }
+  ).caretRangeFromPoint?.(point.clientX, point.clientY)
+  if (range && editor.value?.contains(range.startContainer)) {
+    // The drop point is the caret for this insert, even though the drag left the
+    // old selection in place.
+    savedRange = range.cloneRange()
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+  }
+  void insertFiles(event.dataTransfer?.files)
+}
+
+/* ----------------------------- google photos ------------------------------ */
+
+/**
+ * What the Google Photos button is doing, in one line.
+ *
+ * The picking happens in the browser, so this title is the only thing telling
+ * the user why the composer's button is spinning.
+ */
+const photosTitle = computed(() => {
+  switch (photos.phase.value) {
+    case "authorizing":
+      return "Waiting for the Google sign-in…"
+    case "picking":
+      return "Pick photos in the Google Photos tab…"
+    case "attaching":
+      return "Attaching the picked photos…"
+    default:
+      return photos.configured.value
+        ? "Attach photos from Google Photos"
+        : "Attach from Google Photos (no Google OAuth client found — see the README)"
+  }
+})
+
+/** The same states, said in the strip under the input, where a Cancel button sits. */
+const photosProgress = computed(() => {
+  switch (photos.phase.value) {
+    case "authorizing":
+      return "Waiting for the Google sign-in in the tab that just opened…"
+    case "picking":
+      return "Pick photos in the Google Photos tab; they land here when you are done."
+    case "attaching":
+      return "Attaching the picked photos…"
+    default:
+      return ""
+  }
+})
+
+/** A picked photo goes in at the caret, exactly as a pasted one does. */
+async function pickPhotos() {
+  await photos.pick((file) => insertFiles([file]))
+}
+
 /* ------------------------------- composer -------------------------------- */
 
-watch(draft, () => nextTick(resize))
-watch(composerFocusRequest, () => nextTick(() => textarea.value?.focus()))
+watch(draft, (value) => {
+  if (value !== echoed) rebuildEditor()
+})
+
+/** Focus the editor and leave the caret at the end of what is there. */
+function focusEditor() {
+  const el = editor.value
+  if (!el) return
+  el.focus()
+  placeCaretAtEnd()
+}
+
+watch(composerFocusRequest, () => nextTick(focusEditor))
 
 /**
  * Take the keyboard when the composer appears. A request can arrive before the
@@ -262,48 +625,25 @@ watch(composerFocusRequest, () => nextTick(() => textarea.value?.focus()))
  * first, which mounts it — and a watcher cannot see a value that changed before
  * it was set up.
  */
-onMounted(() => nextTick(() => textarea.value?.focus()))
+/** Where a caret inside the editor was last seen; a button can take it away. */
+function rememberSelection() {
+  const root = editor.value
+  const selection = window.getSelection()
+  if (!root || !selection?.rangeCount) return
+  const range = selection.getRangeAt(0)
+  if (root.contains(range.startContainer)) savedRange = range.cloneRange()
+}
+
 onMounted(() => {
-  resize()
-  // Focus the input by default when the chat UI opens.
-  nextTick(() => textarea.value?.focus())
+  document.addEventListener("selectionchange", rememberSelection)
+  rebuildEditor()
+  nextTick(() => {
+    focusEditor()
+    void photos.init()
+  })
 })
 
-function handleFiles(files: ArrayLike<File> | null | undefined) {
-  if (!files) return
-  for (const file of Array.from(files)) void addFile(file)
-}
-
-function pickFiles() {
-  fileInput.value?.click()
-}
-
-function onFilePicked(event: Event) {
-  const input = event.target as HTMLInputElement
-  handleFiles(input.files)
-  input.value = ""
-}
-
-function onPaste(event: ClipboardEvent) {
-  const items = event.clipboardData?.items
-  if (!items) return
-  const files: File[] = []
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]
-    if (item.kind === "file") {
-      const file = item.getAsFile()
-      if (file) files.push(file)
-    }
-  }
-  if (files.length === 0) return
-  event.preventDefault()
-  handleFiles(files)
-}
-
-function onDrop(event: DragEvent) {
-  dragging.value = false
-  handleFiles(event.dataTransfer?.files)
-}
+onBeforeUnmount(() => document.removeEventListener("selectionchange", rememberSelection))
 
 async function submit() {
   // While the menu is open, sending picks a row — the same thing Enter does —
@@ -318,12 +658,7 @@ async function submit() {
   const hasFiles = attachments.value.length > 0
   if ((!text.trim() && !hasFiles) || sending.value || answering.value) return
 
-  const files = attachments.value.map((item) => ({
-    type: "file" as const,
-    mime: item.mime,
-    url: item.url,
-    filename: item.filename,
-  }))
+  const files = fileParts()
 
   const parsed = parseSlash(text)
 
@@ -336,7 +671,7 @@ async function submit() {
   if (parsed && own) {
     draft.value = ""
     clearAttachments()
-    await nextTick(resize)
+    await nextTick()
     await own.run?.(parsed.arguments)
     return
   }
@@ -349,9 +684,11 @@ async function submit() {
     const pending = [...attachments.value]
     draft.value = ""
     clearAttachments()
-    await nextTick(resize)
+    await nextTick()
     try {
-      await runCommand(parsed.name, parsed.arguments, files)
+      // A command owns its own text, so the prompt's mention offsets do not
+      // apply to the argument string; its files travel unattached to a position.
+      await runCommand(parsed.name, parsed.arguments, files.map(({ mention: _mention, ...file }) => file))
     } catch {
       draft.value = text
       attachments.value = pending
@@ -366,13 +703,12 @@ async function submit() {
   const answer = form ? answerFromText(form, text) : null
   if (form && answer) {
     draft.value = ""
-    await nextTick(resize)
+    await nextTick()
     answering.value = true
     try {
       await replyForm(form.sessionID, form.id, answer)
     } catch {
       draft.value = text
-      await nextTick(resize)
     } finally {
       answering.value = false
     }
@@ -383,7 +719,7 @@ async function submit() {
 
   draft.value = ""
   clearAttachments()
-  await nextTick(resize)
+  await nextTick()
 
   try {
     await sendMessage(text, files)
@@ -393,16 +729,47 @@ async function submit() {
   }
 }
 
+/**
+ * The file parts of this message, each carrying where it sits in the text.
+ *
+ * The order is the order of the chips, so the server's own part list reads the
+ * prompt the way it was written.
+ */
+function fileParts() {
+  const { mentions } = serializeEditor()
+  const byId = new Map(mentions.map((mention) => [mention.id, mention]))
+  return attachments.value
+    .filter((attachment) => byId.has(attachment.id))
+    .sort((a, b) => (byId.get(a.id)?.start ?? 0) - (byId.get(b.id)?.start ?? 0))
+    .map((attachment) => {
+      const mention = byId.get(attachment.id)!
+      return {
+        type: "file" as const,
+        mime: attachment.mime,
+        url: attachment.url,
+        filename: attachment.filename,
+        mention: { start: mention.start, end: mention.end, text: mention.text },
+      }
+    })
+}
+
 async function stop() {
   await abort()
 }
 
 function onKeydown(event: KeyboardEvent) {
   if (menuOpen.value && handleMenuKey(event)) return
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+  if (event.key !== "Enter") return
+  // Shift+Enter is a newline, written as a text node so it is one line in the
+  // prompt too (a <br> would need translating back).
+  if (event.shiftKey) {
     event.preventDefault()
-    void submit()
+    insertAtCaret(document.createTextNode("\n"), false)
+    return
   }
+  if (event.isComposing) return
+  event.preventDefault()
+  void submit()
 }
 </script>
 
@@ -415,28 +782,16 @@ function onKeydown(event: KeyboardEvent) {
       @dragleave.prevent="dragging = false"
       @drop.prevent="onDrop"
     >
-      <div v-if="attachments.length" class="attachments">
-        <div v-for="item in attachments" :key="item.id" class="attachment" :class="{ file: !isImage(item.mime) }">
-          <!-- A picture is worth enlarging before it is sent, to check it is the
-               one meant — so the thumbnail opens the same viewer the thread
-               uses. Only the picture is clickable; the remove button over it is
-               not part of it. -->
-          <img
-            v-if="isImage(item.mime)"
-            :src="item.url"
-            :alt="item.filename"
-            class="zoomable"
-            :title="`${item.filename} — click to enlarge`"
-            @click="openImage(item.url, item.filename)"
-          />
-          <template v-else>
-            <FileText :size="18" />
-            <span class="file-name" :title="item.filename">{{ item.filename }}</span>
-          </template>
-          <button type="button" class="remove" :title="`Remove ${item.filename}`" @click="removeAttachment(item.id)">
-            <X :size="12" />
-          </button>
-        </div>
+      <div
+        v-if="photos.error.value || photos.notice.value || photos.busy.value"
+        class="photos-status"
+        :class="{ bad: !!photos.error.value }"
+      >
+        <span class="photos-text">{{ photos.busy.value ? photosProgress : photos.error.value || photos.notice.value }}</span>
+        <button v-if="photos.busy.value" type="button" class="photos-action" @click="photos.cancel()">Cancel</button>
+        <button v-else type="button" class="photos-action" title="Dismiss" @click="photos.clearMessages()">
+          ×
+        </button>
       </div>
 
       <div class="input-wrap">
@@ -446,20 +801,24 @@ function onKeydown(event: KeyboardEvent) {
           :selected="slashSelected"
           @pick="acceptCommand"
         />
-        <textarea
-          ref="textarea"
-          v-model="draft"
+        <!-- Pictures sit inline in the text, at the caret they were pasted or
+             picked into; the draft is the text plus the tokens they stand for. -->
+        <div
+          ref="editor"
           class="input"
-          rows="1"
+          :class="{ empty: !draft }"
+          contenteditable="true"
+          role="textbox"
+          aria-multiline="true"
           spellcheck="false"
-          :placeholder="placeholder"
-          @input="syncMenu"
+          :data-placeholder="placeholder"
+          @input="onEditorInput"
           @click="syncMenu"
           @keyup="syncMenu"
           @blur="slash = null"
           @keydown="onKeydown"
           @paste="onPaste"
-        />
+        ></div>
         <ShortcutBadge modifier="alt" key-label="C" />
       </div>
 
@@ -474,6 +833,18 @@ function onKeydown(event: KeyboardEvent) {
           />
           <button type="button" class="attach" title="Attach files" @click="pickFiles">
             <Paperclip :size="16" />
+          </button>
+          <button
+            v-if="photos.available.value"
+            type="button"
+            class="attach photos"
+            :class="{ busy: photos.busy.value }"
+            :disabled="photos.busy.value"
+            :title="photosTitle"
+            @click="pickPhotos"
+          >
+            <Spinner v-if="photos.busy.value" :size="15" />
+            <Images v-else :size="16" />
           </button>
           <div class="control-group" title="Model and reasoning effort">
             <ModelSelector :grouped="selectedModelVariants.length ? 'start' : 'both'" />
@@ -538,64 +909,43 @@ function onKeydown(event: KeyboardEvent) {
   border-color: var(--accent);
   border-style: dashed;
 }
-.attachments {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 2px 4px 8px;
-}
-.attachment {
-  position: relative;
-  width: 64px;
-  height: 64px;
-  border-radius: 8px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-}
-.attachment img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-/* A thumbnail is a picture as much as an attachment, so it opens full size. */
-.attachment img.zoomable {
-  cursor: zoom-in;
-}
-.attachment .remove {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border-radius: 50%;
-  border: none;
-  background: rgba(0, 0, 0, 0.62);
-  color: #fff;
-  display: grid;
-  place-items: center;
-}
-.attachment .remove:hover {
-  background: rgba(0, 0, 0, 0.85);
-}
-.attachment.file {
-  width: auto;
-  max-width: 220px;
-  height: 40px;
-  padding: 0 26px 0 10px;
+.photos-status {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin: 2px 2px 8px;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
   color: var(--text-muted);
-}
-.attachment.file .file-name {
   font-size: 12.5px;
+  line-height: 1.4;
+}
+.photos-status.bad {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  color: var(--danger);
+}
+.photos-text {
+  flex: 1;
+  min-width: 0;
+}
+.photos-action {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.photos-action:hover {
+  background: var(--bg-hover);
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .file-input {
   display: none;
@@ -613,9 +963,16 @@ function onKeydown(event: KeyboardEvent) {
   place-items: center;
   transition: background 0.12s, color 0.12s;
 }
-.attach:hover {
+.attach:hover:not(:disabled) {
   background: var(--bg-active);
   color: var(--text);
+}
+.attach:disabled {
+  opacity: 0.75;
+  cursor: default;
+}
+.attach.photos:hover:not(:disabled) {
+  color: var(--accent);
 }
 .input-wrap {
   position: relative;
@@ -623,14 +980,89 @@ function onKeydown(event: KeyboardEvent) {
 .input {
   width: 100%;
   max-height: 320px;
-  resize: none;
-  border: none;
+  overflow-y: auto;
   outline: none;
   background: transparent;
   color: var(--text);
   font-size: 15px;
   line-height: 1.5;
   padding: 2px 4px 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.input.empty::before {
+  content: attr(data-placeholder);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+/* A picture or file in the text: one unit for the caret, with a remove button
+   that is not part of the text it stands for. `:deep` because the chips are
+   built by the serializer, not by the template, so they carry no scope id. */
+.input :deep(.composer-att) {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  height: 36px;
+  max-width: 220px;
+  margin: 0 2px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  cursor: default;
+}
+/* A picture is a block of its own: the words before it end the line, the words
+   after it start a new one, and nothing sits beside it. */
+.input :deep(.composer-att[data-kind="image"]) {
+  display: block;
+  width: fit-content;
+  height: auto;
+  max-width: 100%;
+  margin: 8px 0;
+  border-radius: 8px;
+}
+.input :deep(.composer-att img) {
+  display: block;
+  max-width: 100%;
+  max-height: 280px;
+  width: auto;
+  height: auto;
+  cursor: zoom-in;
+}
+.input :deep(.composer-att[data-kind="file"]) {
+  padding: 0 22px 0 8px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.input :deep(.composer-att[data-kind="file"])::before {
+  content: attr(data-name);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.input :deep(.composer-att-remove) {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.input :deep(.composer-att-remove)::before {
+  content: "×";
+}
+.input :deep(.composer-att-remove:hover) {
+  background: rgba(0, 0, 0, 0.85);
 }
 .bar {
   display: flex;

@@ -288,8 +288,15 @@ export function useApp() {
       showNotice("A new conversation could not be started there, so the handed-off prompt was dropped.")
       return false
     }
-    const text = request.query.trim()
-    if (text) await sendMessage(text)
+    const text = request.query
+    const files = (request.files ?? []).map((file) => ({
+      type: "file" as const,
+      mime: file.mime,
+      url: file.dataUrl,
+      filename: file.name,
+      mention: file.mention,
+    }))
+    if (text || files.length) await sendMessage(text, files)
     return true
   }
 
@@ -471,12 +478,21 @@ export function useApp() {
     return session
   }
 
-  type FilePartInput = { type: "file"; mime: string; url: string; filename?: string }
+  type FilePartInput = {
+    type: "file"
+    mime: string
+    url: string
+    filename?: string
+    /** Where the file sits in the text, for a composer that places it inline. */
+    mention?: { start: number; end: number; text: string }
+  }
 
   async function sendMessage(text: string, files: FilePartInput[] = []) {
     const client = connection.client.value
     if (!client) return
-    const content = text.trim()
+    // The text is kept verbatim: a file's mention is an offset into it, and
+    // trimming would slide every picture out from between its words.
+    const content = text.trim() ? text : ""
     if (!content && files.length === 0) return
     let sessionID = sessions.currentID.value
     if (!sessionID) {
@@ -489,7 +505,7 @@ export function useApp() {
       sessionID,
       {
         text: content,
-        files: files.map((file) => ({ mime: file.mime, url: file.url, filename: file.filename })),
+        files: files.map((file) => ({ mime: file.mime, url: file.url, filename: file.filename, mention: file.mention })),
         model: server.selectedModel.value,
         agent: server.agent,
       },

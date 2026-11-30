@@ -103,6 +103,14 @@ export interface PromptFileAttachment {
   source?: unknown
   name?: string
   description?: string
+  /**
+   * Where the file sits inside the message's text.
+   *
+   * A composer that places a picture between words writes a token there and
+   * points its file part at it, so the reader can draw the picture back where
+   * it was written rather than in a strip under the text.
+   */
+  mention?: { start: number; end: number; text: string }
 }
 
 export interface PromptAgentAttachment {

@@ -491,7 +491,11 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
         app.exit(1)
         return
       }
-      const port = await startStaticServer(DIST)
+      const port = await startStaticServer(
+        DIST,
+        undefined,
+        `http://127.0.0.1:${process.env.PHOTOS_BROKER_PORT || 4174}`,
+      )
       url = `http://127.0.0.1:${port}/`
     }
     console.log(`[main] loading ${url}`)

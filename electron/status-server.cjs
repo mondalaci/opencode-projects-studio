@@ -10,9 +10,10 @@
  *
  * `/handoff` is the same idea in the other direction: a local caller such as
  * x11launch asks for a new conversation, and the main process turns that into a
- * conversation in the window. It takes its arguments in the query string
- * (`?directory=…&query=…`), so the launcher can send the typed text through
- * `%s` — already percent-encoded once — without ever pasting it into a shell.
+ * conversation in the window. It takes either its arguments in the query string
+ * (`?directory=…&query=…`), so a text-only caller can send the typed text
+ * through `%s` without pasting it into a shell, or a JSON body carrying pictures
+ * as well — a prompt whose images sit between its words, not in a strip.
  *
  * Freshness is decided here rather than in the renderer: a tab that crashes
  * never sends its beacon, so a report older than `EXPIRY_MS` is dropped. The
@@ -59,6 +60,18 @@ const STATE_ORDER = ["blocked", "working", "done", "idle"]
  */
 const MAX_QUERY = 8_000
 
+/**
+ * What a picture-bearing handoff may weigh.
+ *
+ * The bytes travel as base64 inside JSON — the launcher has no other channel to
+ * this process — and the opencode prompt accepts 20 MB per file after decoding,
+ * so the body cap is set above a few full-size photos and far below a stream
+ * that would exhaust memory.
+ */
+const MAX_HANDOFF_BYTES = 32 * 1024 * 1024
+const MAX_HANDOFF_FILES = 12
+const MAX_DATA_URL = 20 * 1024 * 1024
+
 function isState(value) {
   return typeof value === "string" && STATE_ORDER.includes(value)
 }
@@ -68,19 +81,91 @@ function text(value, limit) {
   return typeof value === "string" && value ? value.slice(0, limit) : undefined
 }
 
-/**
- * The handoff request in the query string: where the conversation should live
- * and what it should say. A directory is required — a handoff with nowhere to go
- * is a mistake, not a request to use whatever is open — while an empty query is
- * fine, meaning "just open a new conversation there".
- */
-function readHandoff(url) {
-  const directory = text(url.searchParams.get("directory")?.trim(), MAX_URL)
-  if (!directory || !path.isAbsolute(directory)) return null
-  return {
-    directory: path.normalize(directory),
-    query: (url.searchParams.get("query") ?? "").slice(0, MAX_QUERY),
+/** One picture a handoff carries, or undefined when it is not shaped like one. */
+function handoffFile(raw, query) {
+  if (!raw || typeof raw !== "object") return undefined
+  if (typeof raw.dataUrl !== "string" || !raw.dataUrl.startsWith("data:")) return undefined
+  if (raw.dataUrl.length > MAX_DATA_URL) return undefined
+  const mime = text(raw.mime, 200)
+  if (!mime) return undefined
+  const file = {
+    mime,
+    name: text(raw.name, 260),
+    dataUrl: raw.dataUrl,
   }
+  const mention = raw.mention
+  if (
+    mention &&
+    typeof mention === "object" &&
+    Number.isInteger(mention.start) &&
+    Number.isInteger(mention.end) &&
+    mention.start >= 0 &&
+    mention.end >= mention.start &&
+    mention.end <= query.length &&
+    typeof mention.text === "string" &&
+    query.slice(mention.start, mention.end) === mention.text
+  ) {
+    file.mention = { start: mention.start, end: mention.end, text: mention.text }
+  }
+  return file
+}
+
+/**
+ * The handoff request: where the conversation should live and what it should
+ * say. A directory is required — a handoff with nowhere to go is a mistake, not
+ * a request to use whatever is open — while an empty query is fine, meaning
+ * "just open a new conversation there".
+ *
+ * The query string is the older, text-only form. A JSON body supersedes it and
+ * adds the pictures, each anchored into the text by its mention.
+ */
+function readHandoff(url, body) {
+  let directory = url.searchParams.get("directory")?.trim()
+  let query = url.searchParams.get("query") ?? ""
+  let files
+  if (body && typeof body === "object") {
+    if (typeof body.directory === "string") directory = body.directory.trim()
+    if (typeof body.text === "string") query = body.text
+    if (Array.isArray(body.files)) {
+      files = body.files
+        .slice(0, MAX_HANDOFF_FILES)
+        .map((raw) => handoffFile(raw, query))
+        .filter(Boolean)
+    }
+  }
+  const bounded = text(directory, MAX_URL)
+  if (!bounded || !path.isAbsolute(bounded)) return null
+  const sliced = query.slice(0, MAX_QUERY)
+  const request = { directory: path.normalize(bounded), query: sliced }
+  if (files?.length) {
+    // Mentions were validated against the untrimmed query; trimming the tail
+    // would invalidate only ranges that pointed past it, so rebuild them.
+    request.files = files.map((file) => {
+      if (!file.mention) return file
+      const { start, end, text: token } = file.mention
+      return end <= sliced.length && sliced.slice(start, end) === token ? file : { ...file, mention: undefined }
+    })
+  }
+  return request
+}
+
+/** Read a request body up to a limit, or reject when it runs past it. */
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    req.on("data", (chunk) => {
+      size += chunk.length
+      if (size > limit) {
+        reject(new Error("body too large"))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on("end", () => resolve(Buffer.concat(chunks)))
+    req.on("error", reject)
+  })
 }
 
 /**
@@ -220,21 +305,36 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
         req.resume()
         return
       }
-      const request = readHandoff(url)
-      if (!request) {
-        send(res, 400, JSON.stringify({ error: "unusable handoff" }))
-        req.resume()
-        return
-      }
-      for (const listener of handoffListeners) {
-        try {
-          listener(request)
-        } catch (error) {
-          console.warn("[status] handoff listener failed:", error?.message ?? error)
-        }
-      }
-      send(res, 202, JSON.stringify({ ok: true, directory: request.directory }))
-      req.resume()
+      readBody(req, MAX_HANDOFF_BYTES)
+        .then((buffer) => {
+          let raw = null
+          if (buffer.length) {
+            try {
+              raw = JSON.parse(buffer.toString("utf8"))
+            } catch {
+              send(res, 400, JSON.stringify({ error: "invalid handoff json" }))
+              return
+            }
+          }
+          const request = readHandoff(url, raw)
+          if (!request) {
+            send(res, 400, JSON.stringify({ error: "unusable handoff" }))
+            return
+          }
+          for (const listener of handoffListeners) {
+            try {
+              listener(request)
+            } catch (error) {
+              console.warn("[status] handoff listener failed:", error?.message ?? error)
+            }
+          }
+          send(res, 202, JSON.stringify({ ok: true, directory: request.directory }))
+        })
+        .catch((error) => {
+          if (res.headersSent) return
+          const tooLarge = error?.message === "body too large"
+          send(res, tooLarge ? 413 : 400, JSON.stringify({ error: tooLarge ? "handoff too large" : "unreadable handoff" }))
+        })
       return
     }
     if (url.pathname !== "/status") {

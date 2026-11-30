@@ -46,21 +46,55 @@ const MIME = {
 const PREFERRED_PORT = 45999
 
 /** Serve `root` on loopback; resolves with the port actually used. */
-function startStaticServer(root, preferredPort = PREFERRED_PORT) {
+function startStaticServer(root, preferredPort = PREFERRED_PORT, proxyTarget = null) {
   if (preferredPort) {
-    return listen(root, preferredPort).catch((error) => {
+    return listen(root, preferredPort, proxyTarget).catch((error) => {
       if (error?.code !== "EADDRINUSE") throw error
       // Something else holds the port. Falling back keeps the app usable, but
       // this origin has no stored preferences, so say so rather than silently
       // losing them.
       console.warn(`[static] port ${preferredPort} is in use; falling back to an ephemeral port (settings will not persist)`)
-      return listen(root, 0)
+      return listen(root, 0, proxyTarget)
     })
   }
-  return listen(root, 0)
+  return listen(root, 0, proxyTarget)
 }
 
-function listen(root, port) {
+/**
+ * Forward the Google Photos broker's paths to its own loopback process.
+ *
+ * In development Vite does this; in the packaged app this server is the origin,
+ * so it has to, or `/photos-api` would fall through to the SPA shell. Same
+ * origin on both sides means the broker needs no CORS and its address stays in
+ * one place.
+ */
+function proxyPhotos(req, res, url, target) {
+  const upstream = new URL(target)
+  const request = http.request(
+    {
+      hostname: upstream.hostname,
+      port: upstream.port,
+      path: url.pathname + url.search,
+      method: req.method,
+      headers: { ...req.headers, host: `${upstream.hostname}:${upstream.port}` },
+    },
+    (response) => {
+      res.writeHead(response.statusCode ?? 502, response.headers)
+      response.pipe(res)
+    },
+  )
+  request.on("error", () => {
+    if (res.headersSent) {
+      res.end()
+      return
+    }
+    res.writeHead(502, { "Content-Type": "application/json; charset=utf-8" })
+    res.end(JSON.stringify({ error: { message: "The Google Photos broker is not running." } }))
+  })
+  req.pipe(request)
+}
+
+function listen(root, port, proxyTarget) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const send = (code, body) => {
@@ -70,6 +104,10 @@ function listen(root, port) {
       void (async () => {
         try {
           const url = new URL(req.url || "/", "http://127.0.0.1")
+          if (proxyTarget && (url.pathname === "/photos-api" || url.pathname.startsWith("/photos-api/"))) {
+            proxyPhotos(req, res, url, proxyTarget)
+            return
+          }
           const decoded = decodeURIComponent(url.pathname)
           const relative = path.normalize(decoded).replace(/^(\.\.[/\\])+/, "")
           const target = path.join(root, relative)
