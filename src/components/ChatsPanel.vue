@@ -506,9 +506,7 @@ function onKeydown(event: KeyboardEvent) {
               <span class="state-dot" :class="stateFor(chat.id)" :title="reasonFor(chat.id)"></span>
               <span class="chat-lines">
                 <span class="chat-line">
-                  <span class="chat-project" :title="directoryOf(chat)">
-                    <span class="chat-project-name">{{ projectOf(chat) }}</span>
-                  </span>
+                  <span class="chat-project" :title="directoryOf(chat)">{{ projectOf(chat) }}</span>
                   <span class="chat-time">{{ relativeTime(chatTime(chat)) }}</span>
                 </span>
                 <span class="chat-line subject">
@@ -892,20 +890,20 @@ function onKeydown(event: KeyboardEvent) {
   margin-right: 20px;
 }
 /* A row of the all-projects list is two lines: the project the chat belongs to
-   on top, the chat's own subject under it, both at the subject's size. The dot
-   sits outside the pair, so the two lines share a left edge on their own. */
+   on top, as an uppercase tracked eyebrow in the accent colour, and the chat's
+   own subject under it. The dot sits outside the pair, so the two lines share a
+   left edge on their own. The eyebrow is a label rather than a second subject —
+   its case and colour set it apart from the line below — and the accent makes
+   the project the row's wayfinding mark. */
 .chat-project {
-  display: flex;
-  align-items: center;
+  flex: 1;
   min-width: 0;
-  font-size: 12px;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.chat-project-name {
-  min-width: 0;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.6;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--accent);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

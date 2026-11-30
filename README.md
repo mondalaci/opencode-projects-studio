@@ -14,7 +14,9 @@ reorganises it around projects instead of conversations:
 
 - **Chats sidebar** — split in two. The top half lists the newest conversations
   of *every* project, newest first, each row naming the project it belongs to above
-  the chat's own subject, with the state dot centred on the two lines and the
+  the chat's own subject as an uppercase tracked eyebrow in the accent colour, so
+  the project reads as the row's label rather than as a second subject, with the
+  state dot centred on the two lines and the
   relative time staying readable while the pointer is on the row (the actions
   button steps in beside it rather than over it); it is one bounded request from
   the start, not a pass over each project's history. A conversation that becomes
