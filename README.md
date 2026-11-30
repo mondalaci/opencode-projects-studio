@@ -509,7 +509,10 @@ thinking — keeps its steps for the same reason. A composed message (the drafti
 tool's output) is content rather than a step, and so is a picture a tool returned
 — a screenshot read from disk, an image the model generated — so compact view
 keeps both, image cards included. A turn that has produced only one of them is
-folded once it is there to read.
+folded once it is there to read. A typed answer to a question is drawn as a
+prompt of the reader's own, but it does not open a new turn: the model asked
+mid-turn and carried on from the answer, so the steps on both sides of it fold
+together.
 
 The choice is application-wide rather than per conversation: it is how the reader
 likes to read, which does not change with the project.

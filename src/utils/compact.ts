@@ -1,5 +1,6 @@
 import type { AssistantMessage, AssistantToolBlock, SessionMessage } from "@/api/types"
 import { carriedPictures, drawnBlocks, drawnPictures, readableBlock } from "./blocks"
+import { isQuestionAnswer } from "./question"
 
 /**
  * A turn whose steps are collapsed, and what there is behind the summary line.
@@ -55,7 +56,9 @@ export function stepSummary(turn: CollapsedTurn): string {
  * stopped while thinking — keeps its steps for the same reason.
  *
  * `key` is the prompt that opened the turn, which is what an expanded turn is
- * remembered by, so a re-render does not fold it again.
+ * remembered by, so a re-render does not fold it again. An answer typed into a
+ * question is drawn as a prompt but does not open a turn: the model asked
+ * mid-turn and carried on from the reply.
  */
 export function collapsedTurns(messages: SessionMessage[], compact: boolean): Map<string, CollapsedTurn> {
   const turns = new Map<string, CollapsedTurn>()
@@ -143,6 +146,10 @@ export function collapsedTurns(messages: SessionMessage[], compact: boolean): Ma
 
   for (const message of messages) {
     if (message.type === "user") {
+      // An answer woven out of a question is drawn as a prompt, but it did not
+      // open a turn: the model asked mid-turn and carried on from the reply, so
+      // the steps after it belong to the turn whose steps it interrupted.
+      if (isQuestionAnswer(message)) continue
       close()
       openedBy = message.id
       continue
@@ -161,11 +168,12 @@ export function collapsedTurns(messages: SessionMessage[], compact: boolean): Ma
 /**
  * What one message contributes to its turn, remembered per message object.
  *
- * The store replaces only the message a streamed token belongs to, so every
- * other message keeps its object — which is what makes a walk over the whole
- * conversation on every token cheap: the digests are computed once per message
- * and looked up after that, instead of splitting and joining every block of
- * every turn again for each token that arrives.
+ * Every message but the one being written keeps both its object and its
+ * contents, so the digest of each is computed once and looked up after that
+ * instead of splitting and joining every block of every turn again for each
+ * token that arrives. The one being written is the exception: the store appends
+ * to its blocks in place, so the object outlives its contents and the digest has
+ * to notice that it grew.
  */
 interface Digest {
   tools: number
@@ -177,11 +185,66 @@ interface Digest {
   pictures: { block: AssistantToolBlock; pictures: string[] }[]
 }
 
-const digests = new WeakMap<AssistantMessage, Digest>()
+interface Cached {
+  /** What the message held when its digest was computed. */
+  shape: number[]
+  digest: Digest
+}
+
+const digests = new WeakMap<AssistantMessage, Cached>()
+
+const STATUS_RANK: Record<AssistantToolBlock["state"]["status"], number> = {
+  streaming: 0,
+  running: 1,
+  completed: 2,
+  error: 3,
+}
+
+/**
+ * What the message held, as numbers cheap enough to re-read on every token.
+ *
+ * The store writes the message being streamed in place — a delta appends to the
+ * text block's own string, a tool's state is replaced on the block — so the
+ * object a digest is cached under outlives its contents. That message is the
+ * only one that can change between two walks, and this is what catches it: a
+ * turn whose reply has started must fold the moment the first text arrives,
+ * which the stale digest of a turn drawn while it was still thinking would
+ * otherwise never learn.
+ *
+ * Text is counted by its length. A tool adds its status, how many result items
+ * it brought back, and the length of its streamed arguments — the things that
+ * can turn its card into content: a composed draft, parsed from the arguments as
+ * they stream; a picture in the result; or the call settling.
+ */
+function shapeOf(message: AssistantMessage): number[] {
+  const shape = [message.content.length]
+  for (const block of message.content) {
+    if (block.type === "text") shape.push(1, block.text.length)
+    else if (block.type === "reasoning") shape.push(2, block.text.length)
+    else {
+      const state = block.state
+      shape.push(
+        3,
+        STATUS_RANK[state.status],
+        "content" in state ? state.content?.length ?? 0 : 0,
+        state.status === "streaming" ? state.input.length : 0,
+      )
+    }
+  }
+  return shape
+}
+
+/** The same numbers, in the same order. */
+function sameShape(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
 
 function digest(message: AssistantMessage): Digest {
+  const shape = shapeOf(message)
   const cached = digests.get(message)
-  if (cached) return cached
+  if (cached && sameShape(cached.shape, shape)) return cached.digest
 
   const blocks = drawnBlocks(message)
   const entry: Digest = { tools: 0, thoughts: 0, readable: false, drawn: [], pictures: [] }
@@ -206,6 +269,6 @@ function digest(message: AssistantMessage): Digest {
   }
   entry.drawn = [...drawn]
   entry.readable = blocks.some(readableBlock)
-  digests.set(message, entry)
+  digests.set(message, { shape, digest: entry })
   return entry
 }

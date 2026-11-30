@@ -1,4 +1,25 @@
-import type { AssistantToolBlock } from "@/api/types"
+import type { AssistantToolBlock, SessionMessage } from "@/api/types"
+
+/** The id every woven answer carries, so an answer can be told from a prompt. */
+const ANSWER_PREFIX = "answer-"
+
+/** The id a typed reply gets, derived from the tool call it answers. */
+function answerID(block: AssistantToolBlock, index: number): string {
+  return `${ANSWER_PREFIX}${block.id}-${index}`
+}
+
+/**
+ * Whether a conversation message is an answer woven out of a question tool.
+ *
+ * Such an answer is drawn like a prompt — it is one, in the reading order — but
+ * the turn it answers did not end when it arrived: the model asked its question
+ * mid-turn and carried on from the reply. The compact view asks this so an
+ * answer does not split the turn whose steps it interrupted, which would leave
+ * the steps after it with nothing to read and therefore unfolded.
+ */
+export function isQuestionAnswer(message: SessionMessage): boolean {
+  return message.type === "user" && message.id.startsWith(ANSWER_PREFIX)
+}
 
 /** A reply typed into a question, ready to stand as a message of its own. */
 export interface QuestionReply {
@@ -59,7 +80,7 @@ export function questionReplies(block: AssistantToolBlock): QuestionReply[] {
       .filter((value) => !choices.has(value))
     if (!typed.length) return
     replies.push({
-      id: `answer-${block.id}-${index}`,
+      id: answerID(block, index),
       text: typed.join("\n"),
       at: block.time.completed ?? block.time.created,
     })
