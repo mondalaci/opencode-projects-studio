@@ -59,13 +59,20 @@ let debounce: ReturnType<typeof setTimeout> | null = null
 /** Guards against out-of-order responses from rapid typing. */
 let requestSeq = 0
 
+/** Newest first, as the sidebar orders conversations; a hit without a time goes last. */
+function byRecency(list: Hit[]): Hit[] {
+  return list.sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))
+}
+
 function titleHits(list: Awaited<ReturnType<typeof app.sessions.query>>): Hit[] {
-  return list.map((session) => ({
-    id: session.id,
-    title: session.title || "Untitled",
-    updated: session.time?.updated ?? session.time?.created,
-    directory: sessionDirectory(session),
-  }))
+  return byRecency(
+    list.map((session) => ({
+      id: session.id,
+      title: session.title || "Untitled",
+      updated: session.time?.updated ?? session.time?.created,
+      directory: sessionDirectory(session),
+    })),
+  )
 }
 
 /** How many conversations the service holds for the current scope. */
@@ -86,12 +93,14 @@ async function recent(active: typeof client.value): Promise<Hit[]> {
   // up — the same list "List all" pages through.
   try {
     const page = await listSessionsPage(0, 100)
-    return page.results.map((hit) => ({
-      id: hit.sessionID,
-      title: hit.title || "Untitled",
-      updated: hit.updated,
-      directory: hit.directory,
-    }))
+    return byRecency(
+      page.results.map((hit) => ({
+        id: hit.sessionID,
+        title: hit.title || "Untitled",
+        updated: hit.updated,
+        directory: hit.directory,
+      })),
+    )
   } catch {
     return active ? titleHits(await app.sessions.query(active, { limit: 100 })) : []
   }
@@ -111,13 +120,15 @@ async function run(raw: string) {
       try {
         const results = await searchContent(search, 30, scopedDirectory())
         if (seq !== requestSeq) return
-        hits.value = results.map((hit) => ({
-          id: hit.sessionID,
-          title: hit.title || "Untitled",
-          updated: hit.updated,
-          snippet: hit.snippet,
-          directory: hit.directory,
-        }))
+        hits.value = byRecency(
+          results.map((hit) => ({
+            id: hit.sessionID,
+            title: hit.title || "Untitled",
+            updated: hit.updated,
+            snippet: hit.snippet,
+            directory: hit.directory,
+          })),
+        )
         mode.value = "content"
         done = true
       } catch {
@@ -152,12 +163,14 @@ async function showAll() {
     let list: Hit[] = []
     try {
       const page = await listAllSessions(2000, scopedDirectory())
-      list = page.results.map((hit) => ({
-        id: hit.sessionID,
-        title: hit.title || "Untitled",
-        updated: hit.updated,
-        directory: hit.directory,
-      }))
+      list = byRecency(
+        page.results.map((hit) => ({
+          id: hit.sessionID,
+          title: hit.title || "Untitled",
+          updated: hit.updated,
+          directory: hit.directory,
+        })),
+      )
       total.value = page.total
       mode.value = "content"
     } catch {
