@@ -73,7 +73,8 @@ let detachHandoff = null
 /**
  * The renderer holds the tray rollup, so the web chat's picture is pushed to it
  * rather than kept here. A renderer that has just loaded has missed every earlier
- * push — reloading the UI would otherwise blank the dot until the next heartbeat
+ * push — reloading the UI would otherwise blank the web chat section until the
+ * next heartbeat
  * — so it also pulls the current picture when it starts (see the
  * `webchat:status-current` handler below).
  */
@@ -320,12 +321,12 @@ function registerIpc() {
     if (typeof target === "string" && target) return shell.openPath(target)
   })
 
-  // The renderer draws the badge and describes the menu; the tray is native.
+  // The renderer describes the menu and tooltip; the tray is native.
   ipcMain.handle("tray:update", (_event, payload) => tray?.update(payload))
   ipcMain.handle("tray:notify", (_event, payload) => tray?.notify(payload))
 
   // A renderer that has just started asks for the web chat picture, so a reload
-  // does not blank the dot until the next heartbeat. The push and the pull use
+  // does not blank the web chat section until the next heartbeat. The push and the pull use
   // different channels: an `invoke` reply is not something `on` can hear.
   ipcMain.handle("webchat:status-current", () => statusServer?.snapshot() ?? { clients: [] })
 
@@ -476,8 +477,8 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
       }
     })
 
-    // The web chat app reports here, and the renderer decides what its dot looks
-    // like, so the two are joined by a push in one direction and a pull in the
+    // The web chat app reports here, and the renderer decides what its section
+    // says, so the two are joined by a push in one direction and a pull in the
     // other.
     statusServer = createStatusServer()
     detachStatus = statusServer.onChange((picture) => broadcastStatus(picture))
@@ -505,11 +506,9 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
 
     const window = createWindow(url)
 
-    // The tray mirrors the renderer's state; it starts from the app icon and is
-    // replaced by the first badge update as soon as a project is connected.
+    // The tray is the app's plain mark; only its menu and tooltip follow the
+    // renderer's state.
     try {
-      // The renderer replaces this with the badge bitmap once it is connected;
-      // until then the plain mark stands in.
       const base = fs.existsSync(TRAY_ICON) ? TRAY_ICON : ICON
       tray = createTrayManager({ iconPath: base, getWindow: () => window })
       tray.ensure()

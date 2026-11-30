@@ -1,10 +1,11 @@
 /**
  * The system tray.
  *
- * The renderer decides what the badge looks like and what the menu contains
- * (it holds the session state), so this module is the thin native half: it owns
- * the Tray, turns a serialized menu description into a real Menu, shows the
- * notifications and asks the window to come forward.
+ * The renderer decides what the menu contains and how the tooltip reads (it
+ * holds the session state), so this module is the thin native half: it owns the
+ * Tray, turns a serialized menu description into a real Menu, shows the
+ * notifications and asks the window to come forward. The icon is the app's
+ * plain mark from `build/tray.png`; it does not change with the conversations.
  *
  * Platform note: on Linux the tray is an AppIndicator, which only really
  * supports a menu — a left click opens it rather than toggling the window, and
@@ -32,8 +33,6 @@ function createTrayManager({ iconPath, getWindow }) {
   let tray = null
   /** Set from the renderer's pushes; the only source of truth for muting. */
   let muted = false
-  /** Logged once, so the output stays readable while the badge changes. */
-  let lastBadgeSize = 0
   let lastSummary = ""
   /**
    * The notifications currently on screen.
@@ -110,23 +109,10 @@ function createTrayManager({ iconPath, getWindow }) {
     /** Create the tray icon, if it does not exist yet. */
     ensure,
 
-    /** Apply a renderer push: badge bitmap, tooltip and menu. */
+    /** Apply a renderer push: tooltip and menu. */
     update(payload) {
       const instance = ensure()
       if (!instance || instance.isDestroyed?.()) return
-      if (payload?.dataURL) {
-        const image = nativeImage.createFromDataURL(payload.dataURL)
-        if (image.isEmpty()) {
-          console.warn("[tray] badge bitmap could not be decoded; keeping the previous icon")
-        } else {
-          const size = image.getSize()
-          if (size.width !== lastBadgeSize) {
-            console.log(`[tray] badge icon ${size.width}x${size.height}`)
-            lastBadgeSize = size.width
-          }
-          instance.setImage(image)
-        }
-      }
       if (payload?.tooltip) instance.setToolTip(payload.tooltip)
       if (Array.isArray(payload?.menu)) instance.setContextMenu(buildMenu(payload.menu))
       muted = Boolean(payload?.muted)

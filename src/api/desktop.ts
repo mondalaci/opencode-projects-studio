@@ -142,8 +142,6 @@ export interface TrayMenuItem {
 }
 
 export interface TrayUpdate {
-  /** PNG data URL for the badge icon; omitted keeps the current image. */
-  dataURL?: string
   tooltip: string
   menu: TrayMenuItem[]
   muted: boolean

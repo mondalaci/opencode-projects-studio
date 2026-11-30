@@ -81,8 +81,8 @@ const windowApi = {
 }
 
 /**
- * Tray bridge. The renderer draws the badge bitmap and describes the menu; the
- * main process owns the tray, the notifications and the window actions.
+ * Tray bridge. The renderer describes the menu and tooltip; the main process
+ * owns the tray, the notifications and the window actions.
  */
 const trayApi = {
   update: (payload) => ipcRenderer.invoke("tray:update", payload),
@@ -105,8 +105,8 @@ const trayApi = {
  * freshness rule; the renderer only draws what it is handed.
  *
  * `current()` is for a renderer that has just started: pushes made before it
- * existed are gone, and without them a reload would blank the dot until the
- * next heartbeat.
+ * existed are gone, and without them a reload would blank the web chat section
+ * until the next heartbeat.
  */
 const webchatApi = {
   current: () => ipcRenderer.invoke("webchat:status-current"),

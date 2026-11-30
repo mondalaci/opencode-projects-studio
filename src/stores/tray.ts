@@ -4,28 +4,25 @@ import { useSessionState } from "./sessionState"
 import { useSessions } from "./sessions"
 import { useWebChat, type WebChatEntry } from "./webchat"
 import { playAttentionChime, playQuestionChime, prepareAudio, resetAudio } from "@/utils/chime"
-import { trayIconDataURL } from "@/utils/trayIcon"
 import {
   QUESTION_REASON,
-  badgeText,
   shouldAnnounce,
   trayTooltip,
   type ConversationState,
 } from "@/utils/sessionState"
 
 /**
- * The tray icon and the attention chime.
+ * The tray tooltip, menu and attention chime.
  *
- * The renderer owns the rollup (it has the session state) and pushes three
- * things to the main process on every change: the badge bitmap, the tooltip and
- * the menu. The main process owns the tray object, the native notifications and
- * bringing the window forward.
+ * The renderer owns the rollup (it has the session state) and pushes two things
+ * to the main process on every change: the tooltip and the menu. The main
+ * process owns the tray object, the native notifications and bringing the
+ * window forward. The tray icon itself is just the app's mark — it carries no
+ * dots or counts, so the panel shows the same icon whatever the conversations
+ * are doing.
  *
  * The web chat app's conversations ride along: its tabs report to the main
- * process, which hands them here, and they share the icon (bottom-left, where
- * studio's own dots sit bottom-right), the menu, and the chime policy. Their dot
- * matches studio's own — always drawn, same size, grey for nothing to report —
- * and only the count in the badge stays studio's, because it counts projects.
+ * process, which hands them here, and they share the menu and the chime policy.
  */
 
 const MUTE_KEY = "opencode-projects-studio.mute"
@@ -193,16 +190,10 @@ export function useTray() {
     return items
   })
 
-  /** Draw and push the current rollup. */
+  /** Push the current tooltip and menu. */
   async function push() {
     if (!bridge?.tray) return
-    const rollup = state.trayRollup.value
-    const dataURL = await trayIconDataURL(rollup.state as ConversationState, rollup.attention, {
-      state: webchat.state.value,
-      count: webchat.attention.value,
-    })
     await bridge.tray.update({
-      dataURL,
       tooltip: tooltip.value,
       menu: menu.value,
       muted: muted.value,

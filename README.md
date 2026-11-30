@@ -83,9 +83,9 @@ reorganises it around projects instead of conversations:
   tool calls fold behind one line naming what they hold, and the prompts and
   answers read as one piece. The line opens the turn again, in the order it
   happened.
-- **Tray icon** — the same state rolled up across all projects into one badge,
-  with a menu that jumps straight to the conversation that needs you; a project
-  with several conversations worth showing becomes a submenu of them.
+- **Tray icon** — the app's plain mark, with a menu that rolls the projects up
+  and jumps straight to the conversation that needs you; a project with several
+  conversations worth showing becomes a submenu of them.
 - **Launcher handoff** — a local caller can start a conversation without
   touching the app: a `POST /handoff` to the loopback endpoint (the one the web
   chat reports to, on `45998`) brings the window forward, switches to that
@@ -239,7 +239,7 @@ src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
   stores/reading.ts  The full / compact reading-view choice
   stores/desktopWindow.ts  Maximized state for the chromeless frame
   stores/sessionState.ts   Visible conversation set per project, the tray state and the unread marks
-  stores/tray.ts     Rollup -> badge bitmap, tooltip and menu
+  stores/tray.ts     Rollup -> tooltip and menu
   stores/find.ts     Find-in-conversation state (Ctrl+F)
   stores/filter.ts   The source-control filter's open state (Ctrl+P)
   stores/projectPicker.ts  The project switcher's open state (Ctrl+R, Alt+P)
@@ -267,7 +267,6 @@ src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
   utils/changeMap.ts Draws the diff's change map
   stores/lightbox.ts Which conversation image is enlarged, if any
   utils/sessionState.ts  Pure state fold and tray rollup
-  utils/trayIcon.ts  Draws the badge bitmap
 ```
 
 ### App icon
@@ -362,8 +361,9 @@ Two consequences of dropping the frame are handled explicitly:
 
 ## Conversation state and the tray
 
-The tray is one icon summarising every project, so you can tell whether anything
-needs you without the window in front. It rolls up in two steps:
+The tray summarises every project, so you can tell whether anything needs you
+without the window in front — the icon stays the plain app mark, and the menu
+and tooltip carry the state. It rolls up in two steps:
 
 1. **Conversation** — from the `session.*` events (`session.execution.*`,
    `session.status`, `session.idle`) and the server's global pending lists.
@@ -381,13 +381,10 @@ counts as needing you. The sidebar's all-projects half is the newest
 conversations across projects instead, so an idle one that has aged out of it is
 found through the search over conversations.
 
-The badge is baked into the icon bitmap, since trays have no numeric-badge API:
-the mark's cog in monochrome — so it sits with the panel's own icons rather than standing out
-as a coloured tile — carrying a state dot with the number of *projects* needing
-attention (blocked, or done and not yet opened). The tooltip carries the
-per-project breakdown. The glyph is drawn white with a hairline dark edge so it
-reads on a light panel too, and the idle dot is a light grey because the muted
-grey the sidebar uses disappears against a dark panel at tray size.
+The tray icon is the app's own mark, unchanged by the conversation states — the
+rollup shows in the menu and the tooltip instead. The tooltip carries the counts
+and the per-project breakdown; the menu repeats the counts and lists the
+projects, with an entry per conversation that is recent or wants attention.
 
 | Interaction | Behaviour |
 | --- | --- |
@@ -424,21 +421,12 @@ A browser tab cannot be reached, so it pushes; nothing has to be configured, and
 with the web app closed the endpoint simply hears nothing. Each tab reports under
 its own id, so closing one leaves the others' status standing, and a report that
 stops arriving is dropped after `EXPIRY_MS` — a killed tab never sends its beacon,
-and its dot must not stand forever. The conversations themselves are folded by id,
+and its line must not stand forever. The conversations themselves are folded by id,
 because every tab lists the same project's: three tabs holding two conversations
 that want attention are two, not six.
 
 Web chat conversations are shown, but kept visibly apart from studio's own:
 
-- **A separate dot, bottom-LEFT** — studio's own conversations keep the
-  bottom-right one. Two corners, so neither can hide the other, and one rule for
-  both: always drawn, the same base size, and a number when that corner has one to
-  report. A grey dot therefore means the same thing in either corner. What the two
-  numbers *count* differs, because what the two apps hold differs — studio counts
-  the **projects** that want the user, the web chat counts the **conversations**
-  that do (blocked, or finished and not yet looked at). When both corners carry a
-  number they take the smaller size, since two large ones will not fit side by side
-  in one 64px icon.
 - **A section in the menu**, one entry per conversation that has something to
   say, labelled `<project> — <title> (<reason>)`. Clicking one opens it in the
   browser rather than raising this window, because the browser is what holds it.
@@ -446,8 +434,7 @@ Web chat conversations are shown, but kept visibly apart from studio's own:
 
 Nothing is *listed* or *counted* for a web chat conversation that is idle: the
 tray has nothing to say about those, and a hundred idle conversations would bury
-the one that does. Only the conversations with news cross the wire. The dot is a
-different matter — it reports the app, not its conversations, so it stays.
+the one that does. Only the conversations with news cross the wire.
 
 The chime and the notification policy below covers these conversations on exactly
 the same terms as studio's own, and `previousAttention` is keyed by conversation
@@ -491,8 +478,8 @@ on demand, so the audio can be checked without waiting for a conversation.
 ### How the state feed works
 
 One global event stream (`GET /api/event`) carries the events of *every* project,
-each tagged with its `location`, so a single subscription keeps all the dots and
-the tray current. A `BroadcastChannel` elects one leader tab to hold the stream
+each tagged with its `location`, so a single subscription keeps all the rows and
+the tray menu current. A `BroadcastChannel` elects one leader tab to hold the stream
 and fan the events out, so several open tabs do not each open their own
 connection. Because a stream only reports changes, a bounded poll re-reads the
 pending-permission and pending-form lists of the projects that currently hold a

@@ -3,7 +3,7 @@
  *
  * The signals come from different places (session status endpoint, the global
  * event stream, pending permission and question requests), so they are folded
- * into one small vocabulary here, with the precedence the tray badge needs:
+ * into one small vocabulary here, with the precedence the tray rollup needs:
  *
  *   blocked > retry/error > working > done (unacknowledged) > idle
  *
@@ -44,7 +44,7 @@ export function stateLabel(state: ConversationState, signals: ConversationSignal
   return "idle"
 }
 
-/** Fold the raw signals into the state a dot or badge shows. */
+/** Fold the raw signals into the state a sidebar dot shows. */
 export function conversationState(signals: ConversationSignals): ConversationState {
   if (signals.blocked) return "blocked"
   // An offline request is waiting on something outside the agent, so it needs the
@@ -118,7 +118,7 @@ export interface TrayRollup {
 
 /**
  * Roll projects up into the tray: one state, the counts behind it, and how many
- * projects want attention (the number on the badge).
+ * projects want attention.
  */
 export function rollupTray(projects: ProjectRollup[]): TrayRollup {
   const counts = emptyCounts()
@@ -140,13 +140,6 @@ export function rollupTray(projects: ProjectRollup[]): TrayRollup {
     attention,
     projects: ranked,
   }
-}
-
-/** Badge text for an icon: nothing at zero, capped so it stays legible. */
-export function badgeText(attention: number): string {
-  if (attention <= 0) return ""
-  if (attention > 9) return "9+"
-  return String(attention)
 }
 
 const GLYPH: Record<ConversationState, string> = {

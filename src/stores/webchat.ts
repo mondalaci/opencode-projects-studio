@@ -87,7 +87,7 @@ export function useWebChat() {
     )
   })
 
-  /** The tab as a whole, for the tray's left-hand dot. */
+  /** The tab as a whole, for the tray's change signature. */
   const state = computed<ConversationState>(() =>
     worstState(conversations.value.map((conversation) => conversation.state)),
   )
@@ -105,13 +105,6 @@ export function useWebChat() {
     for (const conversation of conversations.value) totals[conversation.state]++
     return totals
   })
-
-  /**
-   * How many conversations want the user: a blocked one, or a finished turn they
-   * have not looked at. This is the number the left dot carries, where studio's
-   * right dot carries its projects.
-   */
-  const attention = computed(() => counts.value.blocked + counts.value.done)
 
   let detach: (() => void) | null = null
 
@@ -140,7 +133,7 @@ export function useWebChat() {
       .catch(() => undefined)
   }
 
-  return { picture, clients, conversations, state, counts, open, attention, start }
+  return { picture, clients, conversations, state, counts, open, start }
 }
 
 export type WebChatStore = ReturnType<typeof useWebChat>
