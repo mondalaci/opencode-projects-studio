@@ -8,29 +8,43 @@ import { isQuestionAnswer } from "./question"
  * A turn is everything between two prompts: the steps the model took to answer
  * the newer one. The steps that are collapsed are not lost — the summary line
  * opens them again, in the order they happened — but they are not drawn until
- * they are asked for.
+ * they are asked for. The exception is the step the turn is still inside: its
+ * calls and thinking stay on screen until the turn writes over them, because
+ * that is the work the reader is watching.
  */
 export interface CollapsedTurn {
   /** The prompt that opened the turn, or its first reply when it was not prompted. */
   key: string
-  /** The first message with a step in it: where the summary line is drawn. */
+  /** The first message with a folded step in it: where the summary line is drawn. */
   anchor: string
   /** How many tool calls are collapsed. */
   tools: number
   /** How many reasoning blocks are collapsed. */
   thoughts: number
   /**
-   * Tool cards each message must not draw, by message id.
+   * Picture cards each message must not draw, by message id.
    *
    * A picture a tool returned is content while it is the only place that picture
    * is. Once the reply draws the same picture, or a later call brings it back a
    * second time — the model reading a file it just edited, again and again — the
    * cards behind it are repetitions, and they fold with the steps they belong to.
-   * A message consults this to know which of its cards those are. The cards
-   * themselves rather than their pictures, because two cards in one message can
-   * show the same picture and only the earlier of them is the repeat.
+   * A message consults this to know which of its cards those are. The card's
+   * index among the message's drawn blocks rather than the card itself, because a
+   * drawn block is not always the block it came from: two pieces of reasoning the
+   * server split apart are drawn as one, and the drawn array is what is walked.
    */
-  hidden: Map<string, Set<AssistantToolBlock>>
+  hidden: Map<string, Set<number>>
+  /**
+   * Steps each message must keep drawing, by message id.
+   *
+   * The turn folds what it has written over, and what it has not written over yet
+   * stays as it is: the calls and thinking of the step in progress, whether it is
+   * still running or the turn ended in the middle of it. A text block is the line
+   * the turn draws under a step's work; everything after the last one is the work
+   * the next text block has not covered yet. Held by index among the message's
+   * drawn blocks, for the reason `hidden` is.
+   */
+  trailing: Map<string, Set<number>>
 }
 
 /** "3 tool calls", "1 reasoning block", "2 tool calls, 1 reasoning block". */
@@ -51,9 +65,18 @@ export function stepSummary(turn: CollapsedTurn): string {
  *
  * A turn is collapsed only once it has produced something to read. Until then
  * there is nothing to read, and the steps are the only sign of what is happening:
- * they are drawn as usual while the turn thinks and runs its tools, and fold away
- * the moment the model writes something. A turn that never writes — one that was
- * stopped while thinking — keeps its steps for the same reason.
+ * they are drawn as usual while the turn thinks and runs its tools.
+ *
+ * What folds is the steps the turn has written over, not the whole turn: a
+ * text block is the line drawn under the work that produced it, so the steps
+ * before the turn's last text block fold behind the summary line while the ones
+ * after it — the step the turn is in the middle of — keep drawing until a text
+ * block arrives to cover them. That is what a reader watching a turn sees: "Step
+ * 1 — restore the prices", the calls doing it, and then the text of step 2, at
+ * which point the calls of step 1 fold away above. A turn that has written
+ * nothing at all, but has a composed draft or a picture to read, folds every step
+ * it has; a turn that was stopped while thinking keeps them for the same reason
+ * it was never folded — there is nothing there to read.
  *
  * `key` is the prompt that opened the turn, which is what an expanded turn is
  * remembered by, so a re-render does not fold it again. An answer typed into a
@@ -106,7 +129,21 @@ export function collapsedTurns(messages: SessionMessage[], compact: boolean): Ma
       }
     }
 
-    const hidden = new Map<string, Set<AssistantToolBlock>>()
+    /**
+     * The last message the turn wrote in.
+     *
+     * The steps up to here are the ones a text block covers, and they fold;
+     * everything after is the step in progress, drawn until the turn writes
+     * again. `-1` is a turn that has written nothing: it has no such boundary
+     * and folds every step, if it has anything else to read at all.
+     */
+    let wroteAt = -1
+    for (let index = 0; index < digests.length; index++) {
+      if (digests[index].written > 0) wroteAt = index
+    }
+
+    const hidden = new Map<string, Set<number>>()
+    const trailing = new Map<string, Set<number>>()
     let anchor: string | null = null
     let tools = 0
     let thoughts = 0
@@ -116,10 +153,24 @@ export function collapsedTurns(messages: SessionMessage[], compact: boolean): Ma
     for (let index = 0; index < digests.length; index++) {
       const digest = digests[index]
       const id = ids[index]
-      tools += digest.tools
-      thoughts += digest.thoughts
       readable = readable || digest.readable
-      let hides = digest.tools > 0 || digest.thoughts > 0
+      let hides = false
+      for (const step of digest.steps) {
+        // A step is covered once a text block of a later message follows it, or
+        // one further down its own message. As long as it is not, it is the work
+        // being done and stays where it is.
+        const covered =
+          wroteAt < 0 || index < wroteAt || (index === wroteAt && step.index < digest.written)
+        if (!covered) {
+          let kept = trailing.get(id)
+          if (!kept) trailing.set(id, (kept = new Set()))
+          kept.add(step.index)
+          continue
+        }
+        if (step.kind === "reasoning") thoughts++
+        else tools++
+        hides = true
+      }
       for (const card of digest.pictures) {
         // Folded when this card has nothing of its own to show: every picture in
         // it is either already drawn by the reply or carried again by a later
@@ -131,7 +182,7 @@ export function collapsedTurns(messages: SessionMessage[], compact: boolean): Ma
           hides = true
           let cards = hidden.get(id)
           if (!cards) hidden.set(id, (cards = new Set()))
-          cards.add(card.block)
+          cards.add(card.index)
         }
         ordinal++
       }
@@ -139,7 +190,7 @@ export function collapsedTurns(messages: SessionMessage[], compact: boolean): Ma
     }
 
     if (anchor && readable && (tools || thoughts)) {
-      const collapsed: CollapsedTurn = { key, anchor, tools, thoughts, hidden }
+      const collapsed: CollapsedTurn = { key, anchor, tools, thoughts, hidden, trailing }
       for (const id of ids) turns.set(id, collapsed)
     }
   }
@@ -176,13 +227,18 @@ export function collapsedTurns(messages: SessionMessage[], compact: boolean): Ma
  * to notice that it grew.
  */
 interface Digest {
-  tools: number
-  thoughts: number
+  /** Each foldable step, and its index among the message's drawn blocks. */
+  steps: { index: number; kind: "reasoning" | "tool" }[]
   readable: boolean
   /** Pictures the message's own text draws, by name. */
   drawn: string[]
-  /** Each picture-carrying tool block, with what it carries, in the order it appears. */
-  pictures: { block: AssistantToolBlock; pictures: string[] }[]
+  /** Each picture-carrying card, with what it carries and where it sits. */
+  pictures: { index: number; pictures: string[] }[]
+  /**
+   * How many of the message's drawn blocks sit at or before its last text
+   * block: where its writing ends, and so which of its steps the writing covers.
+   */
+  written: number
 }
 
 interface Cached {
@@ -207,9 +263,9 @@ const STATUS_RANK: Record<AssistantToolBlock["state"]["status"], number> = {
  * text block's own string, a tool's state is replaced on the block — so the
  * object a digest is cached under outlives its contents. That message is the
  * only one that can change between two walks, and this is what catches it: a
- * turn whose reply has started must fold the moment the first text arrives,
- * which the stale digest of a turn drawn while it was still thinking would
- * otherwise never learn.
+ * turn whose reply has started must fold the steps it wrote over the moment the
+ * text arrives, which the stale digest of a turn drawn while it was still
+ * thinking would otherwise never learn.
  *
  * Text is counted by its length. A tool adds its status, how many result items
  * it brought back, and the length of its streamed arguments — the things that
@@ -247,28 +303,32 @@ function digest(message: AssistantMessage): Digest {
   if (cached && sameShape(cached.shape, shape)) return cached.digest
 
   const blocks = drawnBlocks(message)
-  const entry: Digest = { tools: 0, thoughts: 0, readable: false, drawn: [], pictures: [] }
+  const entry: Digest = { steps: [], readable: false, drawn: [], pictures: [], written: 0 }
   const drawn = new Set<string>()
-  for (const block of blocks) {
+  let lastText = -1
+  for (let index = 0; index < blocks.length; index++) {
+    const block = blocks[index]
     if (block.type === "text") {
       for (const name of drawnPictures(block.text)) drawn.add(name)
+      lastText = index
       continue
     }
     if (block.type === "reasoning") {
-      entry.thoughts++
+      entry.steps.push({ index, kind: "reasoning" })
       continue
     }
     if (!readableBlock(block)) {
-      entry.tools++
+      entry.steps.push({ index, kind: "tool" })
       continue
     }
     // A picture the card draws is the one thing about it worth repeating later.
     // A composed message is content of its own and carries no picture.
     const pictures = carriedPictures(block)
-    if (pictures.length) entry.pictures.push({ block, pictures })
+    if (pictures.length) entry.pictures.push({ index, pictures })
   }
   entry.drawn = [...drawn]
   entry.readable = blocks.some(readableBlock)
+  entry.written = lastText + 1
   digests.set(message, { shape, digest: entry })
   return entry
 }

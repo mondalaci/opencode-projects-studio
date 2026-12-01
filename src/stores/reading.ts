@@ -7,8 +7,10 @@ import { computed, ref } from "vue"
  * call, in the order the model produced them. `compact` is the same conversation
  * as a reading text — the prompts the reader wrote and the prose the model
  * answered with — with the steps that produced that prose collapsed behind one
- * line per turn. It is a view of the same messages, not a different transcript:
- * the steps are still there, a click away.
+ * line per turn. The step a turn is still inside is the exception: its calls and
+ * thinking stay drawn until the turn writes a text block over them. It is a view
+ * of the same messages, not a different transcript: the steps are still there, a
+ * click away.
  *
  * The choice is application-wide rather than per conversation: it is how the
  * reader likes to read, which does not change as they switch between projects.

@@ -34,9 +34,15 @@ const props = defineProps<{
   compact?: boolean
   /**
    * Tool cards the compact view folds away because the turn already shows their
-   * picture: the reply draws it, or a later call brought the same one back.
+   * picture: the reply draws it, or a later call brought the same one back. Their
+   * index among the message's drawn blocks.
    */
-  hiddenPictures?: Set<AssistantToolBlock> | null
+  hiddenPictures?: Set<number> | null
+  /**
+   * Steps that are not folded even in the compact view: the calls and thinking of
+   * the step the turn has not written over yet — the work in progress.
+   */
+  trailingSteps?: Set<number> | null
 }>()
 
 /** The model list, for naming the model a message ran on. */
@@ -63,17 +69,20 @@ const userContent = computed(() =>
  * The assistant's blocks, as the thread draws them.
  *
  * The compact view keeps what is readable and drops the steps that produced
- * it; the summary line above the turn brings them back.
+ * it; the summary line above the turn brings them back. The one exception is the
+ * step the turn is still inside: its reasoning and calls trail the last text
+ * block and are kept, so the reader sees the work until the next text covers it.
  */
 const content = computed(() => {
   if (props.message.type !== "assistant") return []
   const blocks = drawnBlocks(props.message)
   if (!props.compact) return blocks
-  return blocks.filter((block) => {
-    if (!readableBlock(block)) return false
+  return blocks.filter((block, index) => {
     // A card whose picture is already on screen in the reply — or shown by a
     // later call — folds with the steps: the compact view draws it once.
-    return !(block.type === "tool" && props.hiddenPictures?.has(block))
+    if (block.type === "tool" && props.hiddenPictures?.has(index)) return false
+    if (readableBlock(block)) return true
+    return props.trailingSteps?.has(index) ?? false
   })
 })
 

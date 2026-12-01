@@ -80,9 +80,9 @@ reorganises it around projects instead of conversations:
   the tints in contrast without spending the accent colour.
 - **Compact view** — an application-wide switch in the conversation's header
   between the full transcript and the text alone: a turn's reasoning blocks and
-  tool calls fold behind one line naming what they hold, and the prompts and
-  answers read as one piece. The line opens the turn again, in the order it
-  happened.
+  tool calls fold behind one line naming what they hold — all but the step the
+  turn has not written over yet — and the prompts and answers read as one piece.
+  The line opens the turn again, in the order it happened.
 - **Attention, not a tray** — the app decides when to interrupt you: a chime,
   and a desktop notification when the window is not in front. A bell in the top
   bar mutes them and can play the chime once; clicking a notification opens the
@@ -526,19 +526,22 @@ turn again as it happened; clicking it once more folds it away. The switch in th
 header is what returns to the full transcript, so a conversation read compactly
 does not lose anything.
 
-A running turn is the one exception, and only until it writes: while it has
-produced nothing to read yet, its reasoning and calls are drawn as usual. They are
-the only sign of what is happening, and the reader would otherwise watch a caret
-with nothing above it. The moment the first text arrives, the turn's steps fold
-away and the text stands on its own. A turn that never writes — one stopped while
-thinking — keeps its steps for the same reason. A composed message (the drafting
-tool's output) is content rather than a step, and so is a picture a tool returned
-— a screenshot read from disk, an image the model generated — so compact view
-keeps both, image cards included. A turn that has produced only one of them is
-folded once it is there to read. A typed answer to a question is drawn as a
-prompt of the reader's own, but it does not open a new turn: the model asked
-mid-turn and carried on from the answer, so the steps on both sides of it fold
-together.
+A running turn is the one exception, and only for the steps it has not written
+over yet: a step's reasoning and calls are drawn as usual until the turn's next
+text block arrives, and that text is the line the writing draws under the work
+before it — the calls of the step just finished fold away above it. So a reader
+watching a turn sees "Step 1 — restore the prices" and then the calls restoring
+them, rather than a caret over a summary line, and what trails the turn's last
+text block stays drawn whether the turn is still running or ended in the middle
+of a step: nothing has been written over it. A turn that never writes — one
+stopped while thinking — keeps all its steps for the same reason. A composed
+message (the drafting tool's output) is content rather than a step, and so is a
+picture a tool returned — a screenshot read from disk, an image the model
+generated — so compact view keeps both, image cards included. A turn that has
+produced only one of them and no text at all folds every step it has. A typed
+answer to a question is drawn as a prompt of the reader's own, but it does not
+open a new turn: the model asked mid-turn and carried on from the answer, so the
+steps on both sides of it fold together.
 
 The choice is application-wide rather than per conversation: it is how the reader
 likes to read, which does not change with the project.
