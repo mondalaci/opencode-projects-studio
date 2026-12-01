@@ -338,7 +338,11 @@ function isCompose(block: AssistantToolBlock): boolean {
         <template v-else-if="isAssistant">
           <template v-for="(part, index) in content" :key="index">
             <Markdown v-if="part.type === 'text'" :text="part.text" :streaming="streaming" />
-            <PartReasoning v-else-if="part.type === 'reasoning'" :block="part as AssistantReasoningBlock" />
+            <PartReasoning
+              v-else-if="part.type === 'reasoning'"
+              :block="part as AssistantReasoningBlock"
+              :streaming="streaming"
+            />
             <template v-else-if="part.type === 'tool'">
               <PartMessageCompose v-if="isCompose(part)" :block="part" />
               <PartTool v-else :block="part" />

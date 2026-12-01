@@ -11,7 +11,7 @@ import { mathExtensions } from "@/utils/math"
 import PronunciationBlock from "./PronunciationBlock.vue"
 import { parsePronunciation } from "@/utils/pronunciation"
 
-const props = defineProps<{ text: string; streaming?: boolean }>()
+const props = defineProps<{ text: string; streaming?: boolean; autoplay?: boolean }>()
 
 /**
  * An image inside a message opens enlarged, and clicking it again brings back the
@@ -413,7 +413,10 @@ function renderPronunciation() {
   prunePronunciation()
   // While a message streams the block may be incomplete; show the code and wait.
   if (props.streaming || !root.value) return
-  const autoplay = autoplayPending
+  // A reply that finishes streaming arms the one auto-play; a block drawn outside
+  // a reply — the reasoning — never starts on its own, since a fence the model is
+  // only weighing up is not a thing the reader asked to hear.
+  const autoplay = autoplayPending && props.autoplay !== false
   let autoplayed = false
   for (const node of root.value.querySelectorAll<HTMLElement>(PRONUNCIATION_SELECTOR)) {
     const pre = node.closest("pre")
