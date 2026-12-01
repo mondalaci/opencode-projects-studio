@@ -39,7 +39,7 @@ function isSkipped(element: Element | null): boolean {
 
 /**
  * Whether a match is hidden because it sits outside a scrolling window it lives
- * in. Reasoning, tool, file and compose panes are fixed-height views onto longer
+ * in. Tool, file and compose panes are fixed-height views onto longer
  * text (`max-height` + `overflow-y: auto`), so a match below their fold still has
  * a layout rectangle but is clipped away — scrolling to it would centre a spot
  * that shows nothing. The thread is excluded: it is the scroller the find bar
