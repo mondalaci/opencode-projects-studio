@@ -30,13 +30,16 @@ const LEADER_TIMEOUT_MS = PING_MS * 3
 const ELECT_GRACE_MS = 400
 
 /**
- * How long the event stream may stay silent while a turn is in flight before it
- * is treated as broken, and how often that is checked.
+ * How long the open conversation may stay silent while a turn is in flight before
+ * it is asked about, and how often that is checked.
  *
  * The server sends events only when something changes, so a stream that died
  * without closing its socket looks exactly like a quiet one: `onOpen` resyncs
  * when a connection is established, but nothing notices that an established
- * connection stopped delivering.
+ * connection stopped delivering. The same silence means something different for
+ * the conversation and for the connection, though — a turn can think for minutes
+ * — so this is the quiet stretch after which the conversation is re-read, and
+ * only a stream that has delivered nothing at all is replaced.
  */
 const STREAM_QUIET_MS = 15_000
 const LIVENESS_MS = 5_000
@@ -75,6 +78,16 @@ let reconcileTimer: ReturnType<typeof setTimeout> | null = null
 let livenessTimer: ReturnType<typeof setInterval> | null = null
 /** Consecutive liveness checks that found a turn running and the stream silent. */
 let quietTicks = 0
+/**
+ * When the open conversation was last heard from.
+ *
+ * The stream carries every project's events, so the moment *it* last delivered
+ * anything says nothing about the conversation on screen: another session
+ * streaming keeps the connection looking healthy while this one's terminal event
+ * was lost, and the turn then stays "running" — no caret, a stop button that
+ * outlives the work — for as long as the other session keeps talking.
+ */
+let openEventAt = 0
 
 function sleep(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
@@ -111,6 +124,9 @@ function apply(event: ServerEvent) {
   }
   lastEventAt.value = Date.now()
   const data = event.data
+  // The conversation's own clock, for the liveness check below. Only an event
+  // that names the session on screen is evidence that *it* is still reporting.
+  if (data?.sessionID && data.sessionID === chat.currentSessionID.value) openEventAt = Date.now()
   // Resolve the old directory before the stores re-home the session: a move
   // changes both project rows, and the old one is only visible in the caches.
   const moved = event.type === "session.moved" ? movedSession(event) : null
@@ -207,15 +223,23 @@ function checkLiveness() {
     quietTicks = 0
     return
   }
-  if (Date.now() - (lastEventAt.value ?? 0) < STREAM_QUIET_MS) {
+  const now = Date.now()
+  if (now - openEventAt < STREAM_QUIET_MS) {
     quietTicks = 0
     return
   }
   quietTicks += 1
+  // The read is the conversation's own state, so it also settles this clock: a
+  // turn that is thinking for minutes is asked about once per quiet stretch, not
+  // once per check.
+  openEventAt = now
   void chat.reconcile(activeClient)
   if (quietTicks >= 2) {
     quietTicks = 0
-    if (role === "leader") openStream()
+    // Silence from one conversation is not a broken connection — a turn can wait
+    // on the model for minutes without a word. The stream itself is replaced only
+    // when it has delivered nothing at all, another session's events included.
+    if (role === "leader" && now - (lastEventAt.value ?? 0) >= STREAM_QUIET_MS) openStream()
   }
 }
 
@@ -233,6 +257,9 @@ async function resync(client: ServerClient) {
   // it is re-read as well — one bounded request, not one per project.
   void recentChats.load(client)
   await chat.reconcile(client, directory)
+  // That read is the conversation's state as of now, so the liveness check starts
+  // its quiet stretch from here rather than from the event that came before it.
+  openEventAt = Date.now()
 }
 
 /** SSE handler for the leader: apply locally, then fan out to followers. */
@@ -390,6 +417,7 @@ function stop() {
     livenessTimer = null
   }
   quietTicks = 0
+  openEventAt = 0
   closeStream()
   role = "idle"
   lastPingAt = 0
@@ -408,6 +436,10 @@ export function useLive() {
     activeClient = client
     activeKey = keyFor(client)
     sessionMovedHandler = hooks.onSessionMoved ?? null
+    // Nothing has been heard from any conversation yet: the first quiet stretch
+    // of a turn starts now, so a lost event on a session adopted mid-turn is
+    // repaired once rather than never.
+    openEventAt = Date.now()
 
     if (!supported) {
       becomeLeader()

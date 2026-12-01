@@ -148,24 +148,6 @@ const lastAssistantID = computed(() => {
 })
 
 /**
- * Which side of the conversation the reader is looking at last, past the
- * bookkeeping messages woven between them — a skill, a shell command, a
- * compaction — which are drawn as notes and belong to neither.
- *
- * A prompt is in the conversation from the moment it is sent, while the reply it
- * asks for arrives with the first part of the model's own step. In the moment
- * between, the newest side is the prompt and the last assistant message is still
- * the *previous* turn's answer.
- */
-const newest = computed<"user" | "assistant" | null>(() => {
-  for (let i = conversation.value.length - 1; i >= 0; i--) {
-    const type = conversation.value[i].type
-    if (type === "assistant" || type === "user") return type
-  }
-  return null
-})
-
-/**
  * The reply the running turn is writing, if it has started one — the caret's only
  * home.
  *
@@ -205,20 +187,26 @@ const turnReply = computed(() => {
 })
 
 /**
- * A running turn that has not begun to answer: the caret waits under the prompt,
- * in the column the reply's text will fill, instead of blinking on the reply that
- * came before it.
+ * A running turn with no reply of its own yet: the caret waits under the last
+ * message, in the column the reply's text will fill, instead of blinking on an
+ * answer that has already ended.
  *
- * Only when the turn has no reply of its own, though. A prompt sent while a turn
- * is still writing lands *after* the reply it is adding to, and so does a
- * question's typed answer, which the conversation weaves in where the tool asked.
- * The newest side then reads as the reader's while the reply above it keeps its
- * caret, and waiting here would put a second one below it — two hearts for one
- * turn, the lower one promising a reply that is already being written above.
+ * This is the turn's heartbeat whenever the thread has nothing else to show —
+ * the moment between a prompt and the first token of its step, a session opened
+ * while its turn is waiting on the model, and the moment between two steps. It
+ * used to be drawn only when the newest message was the prompt, which left a turn
+ * adopted from the server (no mark of where it began) with no caret at all: its
+ * last reply was completed, so there was nothing for `turnReply` to hang one on,
+ * and the newest side was the assistant, so the row was withheld. The turn then
+ * looked dead — no progress anywhere — while the stop button said otherwise.
+ *
+ * The turn's own reply always wins when it has one. A prompt sent while a turn is
+ * still writing lands *after* the reply it is adding to, and so does a question's
+ * typed answer, which the conversation weaves in where the tool asked; the reply
+ * above keeps its caret there, so `turnReply` is set and this row stays away
+ * rather than putting a second heart under the turn.
  */
-const waiting = computed(
-  () => isBusy.value && !awaitingUser.value && !turnReply.value && newest.value === "user",
-)
+const waiting = computed(() => isBusy.value && !awaitingUser.value && !turnReply.value)
 
 /** Whether the thread is showing the end of the conversation. */
 function atEnd(el = viewport.value) {
