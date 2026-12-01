@@ -262,6 +262,11 @@ export interface StudioHandoff {
   query: string
   /** Pictures carried with the prompt, anchored into `query` by their mentions. */
   files?: StudioHandoffFile[]
+  /**
+   * Deliver the prompt without raising the window, so the caller's "send
+   * without switching" leaves whatever had focus in place.
+   */
+  background?: boolean
 }
 
 /** Handoffs from the loopback endpoint, relayed by the main process. */

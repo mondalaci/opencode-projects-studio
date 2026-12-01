@@ -6,12 +6,11 @@
  * through the local broker and hands them to the composer — indistinguishable
  * from a pasted or dropped file once they land.
  *
- * The broker (`../opencode-web-chat/server/photos-broker.mjs`) is the thing that
- * makes the sign-in possible at all: it holds the OAuth client secret and the
- * refresh token, and it is the only thing that ever touches the bearer token the
- * media bytes require. It is shared with the web chat, which supervises it. When
- * it is not running nothing here is reachable and the composer simply has no
- * Google Photos button.
+ * The broker (`../electron/photos-broker.cjs`, started by the main process) is
+ * the thing that makes the sign-in possible at all: it holds the OAuth client
+ * secret and the refresh token, and it is the only thing that ever touches the
+ * bearer token the media bytes require. When it is not up nothing here is
+ * reachable and the composer simply has no Google Photos button.
  */
 import { computed, ref } from "vue"
 import { PhotosError, photosApi, type PickedItem, type PickerSession } from "@/api/photos"

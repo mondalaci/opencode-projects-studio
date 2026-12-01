@@ -88,15 +88,17 @@ reorganises it around projects instead of conversations:
   bar mutes them and can play the chime once; clicking a notification opens the
   conversation it named.
 - **Launcher handoff** — a local caller can start a conversation without
-  touching the app: a `POST /handoff` to the loopback endpoint (the one the web
-  chat reports to, on `45998`) brings the window forward, switches to that
+  touching the app: a `POST /handoff` to the loopback endpoint (on `45998`)
+  brings the window forward, switches to that
   project and opens a new conversation with the prompt already sent. The older
   `?directory=…&query=…` form carries text; a JSON body
-  (`{directory, text, files:[{mime, name, dataUrl, mention}]}`) also carries
-  pictures, each anchored into the text by its mention, so a launcher can hand
-  over a prompt with images between its words. x11launch's Enter is the caller
-  this exists for; the reply `202` means the request was taken, not that the
-  turn has finished.
+  (`{directory, text, files:[{mime, name, dataUrl, mention}], background?}`) also
+  carries pictures, each anchored into the text by its mention, so a launcher
+  can hand over a prompt with images between its words. `background: true` (or
+  `?background=1`) delivers the same prompt without raising the window, which is
+  what x11launch's Ctrl+Enter uses. x11launch's Enter is the caller this exists
+  for; the reply `202` means the request was taken, not that the turn has
+  finished.
 
 Chat and diffs share the centre pane: opening a diff replaces the conversation
 until you go back (the `←` button or `Esc`).
@@ -185,27 +187,51 @@ opencode database (`~/.local/share/opencode/opencode.db`, or `$OPENCODE_DB`).
 list immediately; only other clients that cached it keep it until they reload.
 opencode's `global` placeholder project cannot be deleted.
 
-Conversation search (`Alt`+`F`) uses the shared
-[**opencode-search**](https://github.com/mondalaci/opencode-search) service (a
-small Bun FTS5/BM25 index over message text, listening on `127.0.0.1:27184`)
-when it is running, and falls back to the server's own title search when it is
-not. The search view's header shows which one answered ("Content search" or
-"Fallback · titles"). The scope chip beside the field chooses whether the
-search covers the open project only (the default, matching the sidebar) or
-every project; the choice is remembered across restarts. Results from other
-projects name their project, and opening one switches to it.
+Conversation search (`Alt`+`F`) runs against an **FTS5/BM25 index of message
+text built into the app**. The main process opens, keeps current and queries it
+(`electron/search-service.cjs`, loopback `127.0.0.1:27184`), and the renderer
+reaches it under `/search-api` on its own origin — Vite forwards that path in
+development, and the packaged app's static server does the same. Nothing has to
+be installed or started separately. When the index cannot be opened the view
+falls back to the server's own title search, and its header says which one
+answered ("Content search" or "Fallback · titles"). The scope chip beside the
+field chooses whether the search covers the open project only (the default,
+matching the sidebar) or every project; the choice is remembered across
+restarts. Results from other projects name their project, and opening one
+switches to it.
 
-The service lives in its own repository,
-[`opencode-search`](https://github.com/mondalaci/opencode-search), and is shared
-with [`opencode-web-chat`](https://github.com/mondalaci/opencode-web-chat): one
-process indexes several databases ("sources") and tags every result with its
-origin. This app queries the `opencode` source, i.e.
-`~/.local/share/opencode/opencode.db`. Clone it next to this repository and start
-it with `pm2 start ecosystem.config.cjs` from there:
+The index is derived data, kept in the app's data directory
+(`~/.config/OpenCode Projects Studio/search.db` on Linux) and rebuilt when its
+`schema` generation does not match. The source is opencode's own database
+(`~/.local/share/opencode/opencode.db`, or `$OPENCODE_DB`), opened read-only, so
+conversations are never modified. The first backfill runs in the background a
+page of messages at a time, so the window stays usable while it catches up;
+afterwards each source's `max(session_message.time_updated)` is the change signal
+(one poll per second). Only root conversations are listed, archived ones are
+left out, and a result's snippet is the best-matching message of that
+conversation.
 
-```bash
-git clone https://github.com/mondalaci/opencode-search ../opencode-search
-```
+The engine and API are those of the standalone
+[`opencode-search`](https://github.com/mondalaci/opencode-search) service this app
+used to share with opencode-web-chat — one process, several sources, every
+result tagged with the source it came from. The service itself is no longer
+needed: its `bun:sqlite` layer is `node:sqlite` in this process, so the index
+exists for exactly as long as the app does. The environment overrides carry
+over:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SEARCH_DB` | `userData/search.db` | The private FTS index |
+| `SEARCH_SOURCES` | `opencode=~/.local/share/opencode/opencode.db` | Comma-separated `name=path` databases to index (read-only) |
+| `SEARCH_PORT` | `27184` | Loopback port |
+| `SEARCH_HOST` | `127.0.0.1` | Bind address |
+| `SEARCH_ORIGINS` | *(none)* | Extra `Access-Control-Allow-Origin` values (loopback is always allowed) |
+| `SEARCH_POLL_MS` | `1000` | Sync poll interval |
+
+Its endpoints are the service's, bare or under the `/search-api` mount:
+`GET /health`, `GET /search?q=<terms>&source=<name>&limit=<1..50>&directory=<path>`,
+`GET /sessions?source=<name>&limit=<n>&offset=<n>&directory=<path>` and
+`GET /debug`.
 
 ## How it is put together
 
@@ -217,7 +243,9 @@ electron/
   git.cjs            Git plumbing: repo detection, status, diff, stage/unstage
   opencode-db.cjs    Project deletion, straight in opencode's own SQLite database
   runtime-config.cjs Read/write of opencode-projects-studio.json (hideProjects)
-  static-server.cjs  Loopback static server for the production build
+  static-server.cjs  Loopback static server for the production build, which
+                     also forwards /photos-api and /search-api
+  search-service.cjs FTS5/BM25 conversation search, run in this process
 build/
   icon-source.png    1024×1024 master of the app icon: opencode's own "oc"
                      letters over the folder, composed from the two sources
@@ -243,7 +271,8 @@ src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
   stores/filter.ts   The source-control filter's open state (Ctrl+P)
   stores/projectPicker.ts  The project switcher's open state (Ctrl+R, Alt+P)
   stores/photos.ts   The Google Photos picker's flow and status
-  api/photos.ts      Client for the local Photos broker (shared with the web chat)
+  api/photos.ts      Client for the local Photos broker
+  api/search.ts      Client for the in-process content search
   utils/mentions.ts  Splits a prompt at its file mentions, for inline pictures
   components/
     ChatsPanel.vue        The split sidebar: all projects' chats above, the open project's chats below
@@ -613,13 +642,13 @@ its corner removes it. The message is still the v2 shape — text plus file part
 but each file carries a `mention` range naming the token it replaced, so the
 conversation draws it back at the same place.
 
-Google Photos is reached through the **broker the web chat supervises**
-(`server/photos-broker.mjs`, loopback 4174, sharing its OAuth keys and refresh
-token). This app does not start a second one: the Vite dev server proxies
-`/photos-api` to it, and the packaged app's static server does the same. When the
-broker is not running the button is simply absent. The picking itself opens in
-the browser — Google's Picker API needs a real tab for consent — and the picked
-bytes come back as ordinary attachments.
+Google Photos is reached through the **broker in the app's main process**
+(`electron/photos-broker.cjs`, loopback 4174, holding the OAuth keys and refresh
+token). It is started with the app, and the Vite dev server proxies `/photos-api`
+to it while the packaged app's static server does the same. When the broker is
+not up the button is simply absent. The picking itself opens in the browser —
+Google's Picker API needs a real tab for consent — and the picked bytes come
+back as ordinary attachments.
 
 ## Syntax highlighting
 

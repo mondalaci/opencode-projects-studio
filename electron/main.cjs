@@ -17,6 +17,8 @@ const runtimeConfig = require("./runtime-config.cjs")
 const { createNotifier } = require("./notifications.cjs")
 const { startStaticServer } = require("./static-server.cjs")
 const { createStatusServer } = require("./status-server.cjs")
+const photosBroker = require("./photos-broker.cjs")
+const searchService = require("./search-service.cjs")
 
 // With ELECTRON_RUN_AS_NODE=1 in the environment the Electron binary behaves as
 // plain Node and `require("electron")` hands back a path string instead of the
@@ -78,9 +80,14 @@ function broadcastStatus(picture) {
 }
 
 /**
- * A handed-off prompt is the reader asking for this window: raise it before the
- * renderer starts working, so the conversation from the launcher is on screen
- * rather than opened behind another application.
+ * A handed-off prompt is normally the reader asking for this window: raise it
+ * before the renderer starts working, so the conversation from the launcher is
+ * on screen rather than opened behind another application.
+ *
+ * A `background` handoff is the exception — the launcher's "send without
+ * switching" — and is delivered where it is, leaving the focused window alone.
+ * The renderer still starts the conversation immediately; it is simply waiting
+ * when the studio is next looked at.
  */
 function handOff(request) {
   const [window] = BrowserWindow.getAllWindows()
@@ -88,9 +95,11 @@ function handOff(request) {
     console.warn("[main] handoff arrived with no window to open it in")
     return
   }
-  if (window.isMinimized()) window.restore()
-  window.show()
-  window.focus()
+  if (!request.background) {
+    if (window.isMinimized()) window.restore()
+    window.show()
+    window.focus()
+  }
   window.webContents.send("studio:handoff", request)
 }
 
@@ -478,6 +487,42 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
     detachHandoff = statusServer.onHandoff((request) => handOff(request))
     await statusServer.start()
 
+    // The Google Photos picker's loopback listener. It lives in this process, so
+    // it is up exactly as long as the Studio is; a failure (say, an older broker
+    // still holding the port) disables the picker, not the app.
+    try {
+      await photosBroker.start()
+    } catch (error) {
+      const detail =
+        error?.code === "EADDRINUSE"
+          ? `port ${photosBroker.PORT} is already in use; the picker will use whatever answers there`
+          : (error?.message ?? error)
+      console.warn(`[photos] broker not started: ${detail}`)
+    }
+
+    // Conversation content search: the FTS5 index over opencode's own database,
+    // once a separate pm2-managed Bun service. It is now part of the app, so
+    // the index exists for exactly as long as the window can ask for it. The
+    // index is derived data kept in the app's own data directory; the source
+    // database is the one opencode itself uses.
+    try {
+      await searchService.start({
+        dbFile: process.env.SEARCH_DB || path.join(app.getPath("userData"), "search.db"),
+        // The opencode database this app already resolves for its own queries
+        // (OPENCODE_DB and channel builds included); SEARCH_SOURCES still wins
+        // when it is set, since the service falls back to it.
+        sources: process.env.SEARCH_SOURCES
+          ? undefined
+          : [{ name: "opencode", path: opencodeDb.databaseFile() }],
+      })
+    } catch (error) {
+      const detail =
+        error?.code === "EADDRINUSE"
+          ? `port ${searchService.PORT} is already in use; search will use whatever answers there`
+          : (error?.message ?? error)
+      console.warn(`[search] service not started: ${detail}`)
+    }
+
     let url = DEV_URL
     if (!url) {
       if (!fs.existsSync(path.join(DIST, "index.html"))) {
@@ -485,11 +530,10 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
         app.exit(1)
         return
       }
-      const port = await startStaticServer(
-        DIST,
-        undefined,
-        `http://127.0.0.1:${process.env.PHOTOS_BROKER_PORT || 4174}`,
-      )
+      const port = await startStaticServer(DIST, undefined, {
+        "/photos-api": `http://127.0.0.1:${process.env.PHOTOS_BROKER_PORT || 4174}`,
+        "/search-api": `http://127.0.0.1:${searchService.PORT}`,
+      })
       url = `http://127.0.0.1:${port}/`
     }
     console.log(`[main] loading ${url}`)
@@ -522,5 +566,7 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
     detachHandoff = null
     statusServer?.stop()
     statusServer = null
+    void photosBroker.stop()
+    void searchService.stop()
   })
 }

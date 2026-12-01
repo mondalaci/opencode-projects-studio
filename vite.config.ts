@@ -15,11 +15,13 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 5273,
     strictPort: true,
-    // The Google Photos broker is shared with the web chat (which supervises it
-    // on 4174). The packaged app proxies this path through its static server, so
-    // the renderer always talks to its own origin.
+    // The Google Photos broker and the conversation search index run in the
+    // Electron main process, each on its own loopback port. The packaged app
+    // proxies their paths through its static server, so the renderer always
+    // talks to its own origin.
     proxy: {
       "/photos-api": { target: `http://127.0.0.1:${process.env.PHOTOS_BROKER_PORT ?? "4174"}` },
+      "/search-api": { target: `http://127.0.0.1:${process.env.SEARCH_PORT ?? "27184"}` },
     },
   },
   build: {

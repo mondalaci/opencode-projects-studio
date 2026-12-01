@@ -1,11 +1,11 @@
 /**
  * The local Google Photos broker, reached through the app's own origin at
- * `/photos-api` (see the web chat's `server/photos-broker.mjs`, which this app
- * shares rather than starting a second one).
+ * `/photos-api` (see `electron/photos-broker.cjs`, which runs inside the app's
+ * main process).
  *
- * The broker is a separate loopback process because the Picker API needs an
- * OAuth client secret and a bearer token that a page cannot hold. It runs on
- * port 4174 — the web chat starts it — and both the Vite dev server and the
+ * The broker keeps to a loopback port because the Picker API needs an OAuth
+ * client secret and a bearer token that a page cannot hold. It runs on port
+ * 4174 — the main process starts it — and both the Vite dev server and the
  * packaged app's static server forward `/photos-api` to it.
  */
 

@@ -118,14 +118,21 @@ function handoffFile(raw, query) {
  *
  * The query string is the older, text-only form. A JSON body supersedes it and
  * adds the pictures, each anchored into the text by its mention.
+ *
+ * `background: true` (or `?background=1`) asks for the prompt without the
+ * window being raised, so a caller can hand something over while the reader
+ * keeps working elsewhere. It travels to the main process, which owns the
+ * window; everything else about the request is unchanged.
  */
 function readHandoff(url, body) {
   let directory = url.searchParams.get("directory")?.trim()
   let query = url.searchParams.get("query") ?? ""
   let files
+  let background = url.searchParams.get("background") === "1" || url.searchParams.get("background") === "true"
   if (body && typeof body === "object") {
     if (typeof body.directory === "string") directory = body.directory.trim()
     if (typeof body.text === "string") query = body.text
+    if (body.background === true) background = true
     if (Array.isArray(body.files)) {
       files = body.files
         .slice(0, MAX_HANDOFF_FILES)
@@ -137,6 +144,7 @@ function readHandoff(url, body) {
   if (!bounded || !path.isAbsolute(bounded)) return null
   const sliced = query.slice(0, MAX_QUERY)
   const request = { directory: path.normalize(bounded), query: sliced }
+  if (background) request.background = true
   if (files?.length) {
     // Mentions were validated against the untrimmed query; trimming the tail
     // would invalidate only ranges that pointed past it, so rebuild them.
