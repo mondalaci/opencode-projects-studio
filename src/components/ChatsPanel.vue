@@ -15,7 +15,7 @@ import { requestComposerFocus } from "@/stores/draft"
 import type { ProjectEntry } from "@/stores/projects"
 import { useSessionState } from "@/stores/sessionState"
 import { openRequests } from "@/stores/shortcuts"
-import { relativeTime } from "@/utils/format"
+import { formatCost, relativeTime } from "@/utils/format"
 
 const app = useApp()
 const { entries, hiddenEntries, current } = app.projects
@@ -174,6 +174,23 @@ const activeProject = computed<ProjectEntry | null>(() => {
 
 /** Whether the current project's conversation list is showing. */
 const projectOpen = ref(true)
+
+/**
+ * The open project's all-time spend, for the header badge.
+ *
+ * Read from the server's statistics rather than summed from the listed
+ * conversations: the list pages at fifty rows, so a sum would stop at the page
+ * boundary on any project with more history than that.
+ */
+const projectCost = computed(() => app.projects.costFor(activeProject.value?.directory))
+
+/** What the badge says on hover: the money, and how many conversations it took. */
+const projectCostTitle = computed(() => {
+  const stats = projectCost.value
+  if (!stats) return ""
+  const count = stats.sessions === 1 ? "1 conversation" : `${stats.sessions} conversations`
+  return `${formatCost(stats.cost)} across ${count}`
+})
 
 /* ------------------------------- split divider ------------------------------- */
 
@@ -575,7 +592,7 @@ function onKeydown(event: KeyboardEvent) {
           class="archived-badge"
           title="Archived — this project's folder no longer exists"
         >archived</span>
-        <span v-if="projectChats.length" class="project-count" :title="`${projectChats.length} conversations loaded`">{{ projectChats.length }}</span>
+        <span v-if="projectCost" class="project-cost" :title="projectCostTitle">{{ formatCost(projectCost.cost) }}</span>
         <ShortcutBadge v-if="activeProject" modifier="alt" key-label="L" />
         <ProjectMenu
           v-if="activeProject"
@@ -957,8 +974,9 @@ function onKeydown(event: KeyboardEvent) {
   flex: none;
   color: var(--text-muted);
 }
-/* The project's loaded conversation tally, between the name and the menu. */
-.project-count {
+/* The project's all-time spend, between the name and the menu. It is a rounded
+   pill like the old conversation tally, sized for `$12.34`. */
+.project-cost {
   flex: none;
   min-width: 16px;
   padding: 0 5px;
@@ -971,8 +989,8 @@ function onKeydown(event: KeyboardEvent) {
   font-variant-numeric: tabular-nums;
   transition: opacity 0.1s ease;
 }
-/* The actions button takes the tally's place instead of covering it. */
-.project-head:hover .project-count {
+/* The actions button takes the badge's place instead of covering it. */
+.project-head:hover .project-cost {
   opacity: 0;
 }
 /* Conversation state: the traffic light that attention rolls up. */

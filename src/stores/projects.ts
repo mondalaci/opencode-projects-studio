@@ -47,6 +47,16 @@ const LATEST_PAGE_SIZE = 50
 const recent = ref<Record<string, SessionInfo[]>>({})
 
 /**
+ * Each project's all-time spend, by directory.
+ *
+ * The conversation list pages at fifty rows, so a total summed from the loaded
+ * rows stops at the page boundary — which is exactly what the server's stats
+ * endpoint answers in one request, for the whole history. It is read for the
+ * open project only, since the sidebar shows one project header at a time.
+ */
+const costs = ref<Record<string, { cost: number; sessions: number }>>({})
+
+/**
  * Project directories this client has itself found to be gone.
  *
  * opencode archives a project when its folder disappears, but a stale twin row
@@ -257,6 +267,32 @@ export function useProjects() {
     return latest.value[target] ?? null
   }
 
+  /** A project's total spend and conversation count, once it has been read. */
+  function costFor(target: string | null | undefined) {
+    if (!target) return undefined
+    return costs.value[target]
+  }
+
+  /**
+   * Read one project's all-time total from the server's statistics.
+   *
+   * The report filters by project id, so the directory has to resolve to a known
+   * project first. A failure keeps the previous total: a badge showing an older
+   * number beats one that blinks away whenever a read fails.
+   */
+  async function refreshCost(client: ServerClient, target: string) {
+    if (!target) return
+    const projectID = allEntries.value.find((entry) => entry.directory === target)?.project.id
+    if (!projectID) return
+    try {
+      const stats = await client.sessionStats({ project: projectID, tools: "none" })
+      if (!stats) return
+      costs.value = { ...costs.value, [target]: { cost: stats.cost, sessions: stats.sessions } }
+    } catch {
+      /* keep the previous total */
+    }
+  }
+
   /** Register a freshly created or updated conversation as a project's newest. */
   function setLatest(target: string | null | undefined, session: SessionInfo) {
     if (!target || session.parentID) return
@@ -357,6 +393,11 @@ export function useProjects() {
       delete next[directory]
       recent.value = next
     }
+    if (directory in costs.value) {
+      const next = { ...costs.value }
+      delete next[directory]
+      costs.value = next
+    }
     clearMissing(directory)
   }
 
@@ -393,7 +434,7 @@ export function useProjects() {
     }
   }
 
-  /** Re-read one project's newest conversations. */
+  /** Re-read one project's newest conversations and its all-time total. */
   async function refreshOne(client: ServerClient, target: string) {
     if (target === ROOT_DIRECTORY) return
     try {
@@ -403,6 +444,9 @@ export function useProjects() {
     } catch {
       /* leave the previous value in place */
     }
+    // A conversation moving out of or into the project — or being deleted —
+    // changes the total, and both of those are what this re-read follows.
+    await refreshCost(client, target)
   }
 
   /**
@@ -513,6 +557,7 @@ export function useProjects() {
   function reset() {
     latest.value = {}
     recent.value = {}
+    costs.value = {}
     loading.value = false
     missing.value = {}
   }
@@ -530,6 +575,8 @@ export function useProjects() {
     displayName,
     latestFor,
     recentFor,
+    costFor,
+    refreshCost,
     findSession,
     setLatest,
     forgetChat,

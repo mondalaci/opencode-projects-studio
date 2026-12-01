@@ -75,6 +75,19 @@ export function sessionDirectory(session: SessionInfo | undefined | null): strin
   return session?.location?.directory
 }
 
+/**
+ * A project's aggregate usage, as the server keeps it.
+ *
+ * This is the only way to know a project's *whole* spend: the session list pages
+ * at fifty rows, so summing the loaded conversations undercounts any project
+ * with more history than one page.
+ */
+export interface SessionStatsInfo {
+  sessions: number
+  subagents: number
+  cost: number
+}
+
 /* -------------------------------- messages -------------------------------- */
 
 export interface StructuredError {

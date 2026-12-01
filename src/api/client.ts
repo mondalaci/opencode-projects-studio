@@ -17,6 +17,7 @@ import type {
   ModelRef,
   PermissionRequest,
   PermissionReply,
+  ProjectID,
   ProjectInfo,
   ProviderInfo,
   ServerConfig,
@@ -25,6 +26,7 @@ import type {
   SessionID,
   SessionInfo,
   SessionMessage,
+  SessionStatsInfo,
   SkillInfo,
 } from "./types"
 
@@ -447,6 +449,30 @@ export class ServerClient {
   }
 
   /* -------------------------------- sessions -------------------------------- */
+
+  /**
+   * A project's all-time usage: session count, tokens and total spend.
+   *
+   * `from`/`to` bound the range in epoch milliseconds; leaving them out asks for
+   * everything since the first recorded message, which is what the sidebar's
+   * cost badge means by a project's total. `tools: "none"` keeps the report to
+   * the figures that are wanted, since the default includes per-tool detail.
+   */
+  async sessionStats(
+    opts: RequestOptions & {
+      project?: ProjectID
+      from?: number
+      to?: number
+      tools?: "none" | "summary" | "detail"
+    } = {},
+  ): Promise<SessionStatsInfo | null> {
+    const { project, from, to, tools, ...rest } = opts
+    const res = await this.request<DataEnvelope<SessionStatsInfo>>("/api/experimental/session/stats", {
+      ...rest,
+      query: { project, from, to, tools, ...rest.query },
+    })
+    return res?.data ?? null
+  }
 
   async listSessions(
     opts: RequestOptions & {

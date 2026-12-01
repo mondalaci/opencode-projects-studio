@@ -75,6 +75,8 @@ let watchdog: ReturnType<typeof setInterval> | null = null
 let electTimer: ReturnType<typeof setTimeout> | null = null
 let lastPingAt = 0
 let reconcileTimer: ReturnType<typeof setTimeout> | null = null
+/** Debounced re-read of the open project's all-time spend, after a turn ends. */
+let costTimer: ReturnType<typeof setTimeout> | null = null
 let livenessTimer: ReturnType<typeof setInterval> | null = null
 /** Consecutive liveness checks that found a turn running and the stream silent. */
 let quietTicks = 0
@@ -148,6 +150,10 @@ function apply(event: ServerEvent) {
       event.type === "session.idle")
   ) {
     scheduleReconcile()
+    // A turn that ended in the open project changed its total spend, which the
+    // header's cost badge reports.
+    const endedIn = event.location?.directory
+    if (!endedIn || endedIn === server.directory.value) scheduleCostRefresh()
   }
 }
 
@@ -206,6 +212,23 @@ function scheduleReconcile() {
 }
 
 /**
+ * Re-read the open project's total spend shortly after a turn ends.
+ *
+ * The header's badge is the project's all-time cost, which the end of a turn
+ * moves; debouncing keeps the several end events a turn can emit — and the idle
+ * that follows them — to one stats request.
+ */
+function scheduleCostRefresh() {
+  if (costTimer) clearTimeout(costTimer)
+  costTimer = setTimeout(() => {
+    costTimer = null
+    const client = activeClient
+    const directory = server.directory.value
+    if (client && directory) void projects.refreshCost(client, directory)
+  }, 400)
+}
+
+/**
  * Repair state that a silent stream can no longer report.
  *
  * While a turn is believed to be running, prolonged silence from the stream is a
@@ -257,6 +280,8 @@ async function resync(client: ServerClient) {
   // it is re-read as well — one bounded request, not one per project.
   void recentChats.load(client)
   await chat.reconcile(client, directory)
+  // A turn that ran while the stream was down moved the open project's total.
+  if (directory) void projects.refreshCost(client, directory)
   // That read is the conversation's state as of now, so the liveness check starts
   // its quiet stretch from here rather than from the event that came before it.
   openEventAt = Date.now()
@@ -407,6 +432,10 @@ function stop() {
     clearTimeout(reconcileTimer)
     reconcileTimer = null
   }
+  if (costTimer) {
+    clearTimeout(costTimer)
+    costTimer = null
+  }
   stopPings()
   if (watchdog) {
     clearInterval(watchdog)
@@ -461,7 +490,13 @@ export function useLive() {
       // Events are not replayed, so a window that was hidden or unfocused may
       // have missed a whole turn — re-read once when it comes back.
       window.addEventListener("focus", () => {
-        if (activeClient) void chat.reconcile(activeClient)
+        if (activeClient) {
+          void chat.reconcile(activeClient)
+          // The same stretch of silence may hold a finished turn, which moves
+          // the open project's total.
+          const directory = server.directory.value
+          if (directory) void projects.refreshCost(activeClient, directory)
+        }
       })
       focusHooked = true
     }

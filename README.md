@@ -28,7 +28,10 @@ reorganises it around projects instead of conversations:
   halves. Its header names the project in the same uppercase tracked accent
   eyebrow the all-projects rows wear, but the rows stay one line and carry only
   the subject — naming the same project on every row would just repeat the header
-  down the list. The divider between them drags to give either half more room
+  down the list. Beside the name sits the project's all-time spend, read from the
+  server's usage statistics rather than summed from the listed rows, which page at
+  fifty and would cap the total. The divider between them drags to give either
+  half more room
   (double-click evens them out, or focus it and use the arrows), and the share is
   remembered. The open project is chosen from the **project switcher** at the top
   of the bottom half (`Ctrl`+`R`, or `Alt`+`P`), which searches projects as it is

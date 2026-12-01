@@ -39,6 +39,10 @@ export function useApp() {
   /** Load the conversation list and event stream for the current project. */
   async function loadScoped(client: NonNullable<typeof connection.client.value>) {
     await sessions.load(client, server.directory.value)
+    // The header's cost badge is this project's whole spend; the list it was
+    // just read from pages at fifty rows, so the total comes from the stats.
+    const directory = server.directory.value
+    if (directory) void projects.refreshCost(client, directory)
     live.start(client, { onSessionMoved: followSessionMove })
   }
 
@@ -258,6 +262,7 @@ export function useApp() {
     server.setDirectory(directory)
     await server.load(client, connection.connected.value?.origin ?? "", directory)
     await sessions.load(client, directory)
+    void projects.refreshCost(client, directory)
     // The list read above carries the moved conversation; fold that full row
     // into the sidebar since the event itself only names the new location.
     const info = sessions.sessions.value.find((session) => session.id === sessionID)
