@@ -1,6 +1,7 @@
 import type { AssistantBlock, AssistantMessage, AssistantToolBlock } from "@/api/types"
 import { composedMessage } from "./compose"
 import { isDataUrl } from "./file"
+import { isFinishedQuestion } from "./question"
 
 /**
  * The blocks of an assistant message, as the thread draws them.
@@ -50,9 +51,10 @@ export function drawnBlocks(message: AssistantMessage): AssistantBlock[] {
  * reader asked for — hiding it in a compact view would throw away the point of
  * the turn — so it reads as content. A picture a tool returned is the same kind
  * of thing: a screenshot read from disk, an image the model generated. The call
- * is how it got here; the image is what there is to look at. Everything else that
- * is not a text block is a step: reasoning to be thought through, or a call to
- * watch.
+ * is how it got here; the image is what there is to look at. A question is too:
+ * the card is what was asked and what was decided, not the work behind it.
+ * Everything else that is not a text block is a step: reasoning to be thought
+ * through, or a call to watch.
  *
  * A picture is content only until the turn draws it itself. A reply that shows
  * the picture — `![name](/home/…/name.png)` — makes the cards behind it repeats,
@@ -64,6 +66,7 @@ export function drawnBlocks(message: AssistantMessage): AssistantBlock[] {
 export function readableBlock(block: AssistantBlock): boolean {
   if (block.type === "text") return true
   if (block.type !== "tool") return false
+  if (isFinishedQuestion(block)) return true
   return composedMessage(block) !== null || carriesImage(block)
 }
 

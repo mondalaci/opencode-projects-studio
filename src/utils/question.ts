@@ -1,4 +1,5 @@
 import type { AssistantToolBlock, SessionMessage } from "@/api/types"
+import { isStop } from "./stop"
 
 /** The id every woven answer carries, so an answer can be told from a prompt. */
 const ANSWER_PREFIX = "answer-"
@@ -86,4 +87,116 @@ export function questionReplies(block: AssistantToolBlock): QuestionReply[] {
     })
   })
   return replies
+}
+
+/**
+ * Whether a tool block is a question that has finished being asked.
+ *
+ * While it is still open the dock draws the live card, so the thread leaves the
+ * call to `PartTool` and the two are never shown at once. Once answered or
+ * withdrawn the dock drops it, and the conversation keeps the ask as its own
+ * record — the widget outlives the form it was answered through.
+ */
+export function isFinishedQuestion(block: AssistantToolBlock): boolean {
+  return block.name === "question" && (block.state.status === "completed" || block.state.status === "error")
+}
+
+/** One option of a finished question, as its card draws it. */
+export interface QuestionHistoryOption {
+  label: string
+  description?: string
+  picked: boolean
+}
+
+/** One question of a finished tool call, with what was picked. */
+export interface QuestionHistoryEntry {
+  /** The question as it was asked. */
+  prompt: string
+  /** The short heading the asker gave it, if any. */
+  header?: string
+  options: QuestionHistoryOption[]
+  /** Answers that matched no option: typed replies, also woven in as messages. */
+  typed: string[]
+}
+
+export type QuestionOutcome = "answered" | "dismissed" | "failed" | "unknown"
+
+/** A finished `question` tool call, as the conversation draws it. */
+export interface QuestionHistory {
+  outcome: QuestionOutcome
+  /** The server's own summary, such as "Asked 3 questions". */
+  title?: string
+  questions: QuestionHistoryEntry[]
+  /** Why the question failed, when it did and was not merely stopped. */
+  error?: string
+}
+
+/**
+ * A finished `question` tool call, ready to be drawn as the card that asked it.
+ *
+ * The tool's own input holds the questions and its metadata the answers, so the
+ * card can outlive the pending form: the dock drops a form the moment it is
+ * replied to, while the conversation keeps the ask as the record of what was
+ * decided. Null while the call is still open, because the dock is drawing that
+ * one live.
+ *
+ * An answer is a list of values per question, and a picked option reads back as
+ * its own label (or value), so those are what the card marks. A value matching
+ * no option is a typed reply: it is already shown in the thread as a message of
+ * the person's own, and is only collected here so the card knows the question
+ * was answered rather than dismissed.
+ */
+export function questionHistory(block: AssistantToolBlock): QuestionHistory | null {
+  if (!isFinishedQuestion(block)) return null
+  const state = block.state
+  if (state.status !== "completed" && state.status !== "error") return null
+
+  const answers = Array.isArray(state.metadata?.answers) ? (state.metadata?.answers as unknown[]) : []
+  const questions = questionsOf(state.input).map((question, index): QuestionHistoryEntry => {
+    const values = Array.isArray(answers[index])
+      ? (answers[index] as unknown[]).filter(
+          (value): value is string => typeof value === "string" && value.trim() !== "",
+        )
+      : []
+    const choices = optionChoices(question)
+    const options: QuestionHistoryOption[] = []
+    for (const raw of Array.isArray(question.options) ? question.options : []) {
+      const option = asRecord(raw)
+      if (!option) continue
+      const value = typeof option.value === "string" ? option.value : undefined
+      const label = typeof option.label === "string" ? option.label : (value ?? "")
+      if (!label) continue
+      options.push({
+        label,
+        description: typeof option.description === "string" ? option.description : undefined,
+        picked: values.includes(label) || (value !== undefined && values.includes(value)),
+      })
+    }
+    const prompt = typeof question.question === "string" ? question.question.trim() : ""
+    const header = typeof question.header === "string" ? question.header.trim() : ""
+    return {
+      // A question asked without its own text still reads by its heading.
+      prompt: prompt || header,
+      header: prompt ? header || undefined : undefined,
+      options,
+      typed: values.filter((value) => !choices.has(value)),
+    }
+  })
+
+  const answered = questions.some(
+    (question) => question.options.some((option) => option.picked) || question.typed.length > 0,
+  )
+  const stopped = state.status === "error" && isStop(state.error)
+  const error = state.status === "error" && !stopped ? state.error : null
+  // A stale or missing metadata blob is not evidence of a dismissal: until the
+  // server says how the ask ended, the card stays neutral rather than claiming
+  // nobody answered.
+  const reported = state.metadata?.dismissed === true || Array.isArray(state.metadata?.answers)
+  const title = (state as { title?: unknown }).title
+  return {
+    outcome: error ? "failed" : answered ? "answered" : stopped || reported ? "dismissed" : "unknown",
+    title: typeof title === "string" && title ? title : undefined,
+    questions,
+    error: error ? error.message || "The question failed." : undefined,
+  }
 }

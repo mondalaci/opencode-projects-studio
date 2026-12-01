@@ -19,6 +19,8 @@ import PartFile from "./PartFile.vue"
 import PartMessageCompose from "./PartMessageCompose.vue"
 import PartReasoning from "./PartReasoning.vue"
 import PartTool from "./PartTool.vue"
+import PartQuestion from "./PartQuestion.vue"
+import { isFinishedQuestion } from "@/utils/question"
 
 const props = defineProps<{
   message: SessionMessage
@@ -345,6 +347,9 @@ function isCompose(block: AssistantToolBlock): boolean {
             />
             <template v-else-if="part.type === 'tool'">
               <PartMessageCompose v-if="isCompose(part)" :block="part" />
+              <!-- A settled question keeps the card that asked it, with what was
+                   picked; while it is pending the dock draws it live. -->
+              <PartQuestion v-else-if="isFinishedQuestion(part)" :block="part" />
               <PartTool v-else :block="part" />
             </template>
           </template>

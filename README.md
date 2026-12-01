@@ -546,11 +546,12 @@ of a step: nothing has been written over it. A turn that never writes — one
 stopped while thinking — keeps all its steps for the same reason. A composed
 message (the drafting tool's output) is content rather than a step, and so is a
 picture a tool returned — a screenshot read from disk, an image the model
-generated — so compact view keeps both, image cards included. A turn that has
-produced only one of them and no text at all folds every step it has. A typed
-answer to a question is drawn as a prompt of the reader's own, but it does not
-open a new turn: the model asked mid-turn and carried on from the answer, so the
-steps on both sides of it fold together.
+generated — so compact view keeps both, image cards included. A question card is
+content too: the ask and the answer it got stay on screen while the steps behind
+them fold away. A turn that has produced only one of them and no text at all
+folds every step it has. A typed answer to a question is drawn as a prompt of the
+reader's own, but it does not open a new turn: the model asked mid-turn and
+carried on from the answer, so the steps on both sides of it fold together.
 
 The choice is application-wide rather than per conversation: it is how the reader
 likes to read, which does not change with the project.
@@ -728,8 +729,10 @@ not persist for that run.
   multiple choice, or a step finished in a browser); `Alt`+`X` withdraws a question
   instead. A typed answer is read back out of the answered tool call's own metadata
   and shown in the thread as a message of its own, so the reply reads like any other
-  turn rather than only as the tool row's output; a picked option stays on the tool
-  row, since the card that offered it is the thing being answered.
+  turn rather than only as the tool row's output. The question card itself stays in
+  the conversation after it is answered or dismissed — drawn from the finished tool
+  call, with the picked options marked — so the record of what was asked and decided
+  outlives the pending form; one nobody answered says so.
 - Links in a conversation (and anywhere else in the app) always open in the OS
   browser, never inside the window: a left click, a middle click and a
   `target="_blank"` all end up at `shell.openExternal`. A same-origin navigation
