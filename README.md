@@ -550,16 +550,17 @@ likes to read, which does not change with the project.
 
 Hold `Alt` or `Ctrl` to reveal the key badges on the controls they trigger. The
 two are separate layers — `Alt` carries the actions, `Ctrl` the filters, the
-project switcher and the two walk-the-list pairs — but holding either one reveals
-both, so reaching for `Ctrl` to find the filters also shows that `Alt`+`A` jumps to
-the next conversation that needs you. Each badge names its own modifier, so a
-letter never appears next to the wrong one.
+project switcher, the new browser tab and the two walk-the-list pairs — but
+holding either one reveals both, so reaching for `Ctrl` to find the filters also
+shows that `Alt`+`A` jumps to the next conversation that needs you. Each badge
+names its own modifier, so a letter never appears next to the wrong one.
 
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl`+`F` | Find in the open conversation (browser-style find bar) |
 | `Ctrl`+`R` | Open the searchable project switcher at the top of the bottom half |
 | `Ctrl`+`P` | Filter the changed files in the source-control panel in place |
+| `Ctrl`+`T` | Open a new blank tab in the system browser and bring it to the front |
 | `Ctrl`+`↑` / `Ctrl`+`↓` | Switch to the previous / next conversation in the open project |
 | `Ctrl`+`PageUp` / `Ctrl`+`PageDown` | Switch to the previous / next conversation in the all-projects list |
 | `Alt`+`P` | Open the searchable project switcher (as `Ctrl`+`R` does) |

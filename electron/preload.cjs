@@ -23,6 +23,8 @@ const git = {
 const shellApi = {
   /** Show a file in the OS file manager. */
   reveal: (target) => ipcRenderer.invoke("shell:reveal", target),
+  /** Open a fresh blank tab in the system browser and bring it to the front. */
+  openNewTab: () => ipcRenderer.invoke("shell:open-new-tab"),
   /** Open an http(s) URL in the OS browser. */
   openExternal: (url) => ipcRenderer.invoke("shell:open-external", url),
   /** Open a path with the OS default application. */

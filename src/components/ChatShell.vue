@@ -297,6 +297,16 @@ function onKeyDown(event: KeyboardEvent) {
       startFilter()
       return
     }
+    // Ctrl+T opens a fresh blank tab in the browser the system already has
+    // running and brings it to the front — the one browser gesture the studio
+    // does not have of its own. A page cannot reach the tab strip, so the main
+    // process hands the request to the system's opener; in a plain browser the
+    // key belongs to Chrome and never reaches this handler.
+    if (event.code === "KeyT") {
+      event.preventDefault()
+      void desktopBridge()?.shell.openNewTab()
+      return
+    }
   }
 
   if (!event.altKey) return

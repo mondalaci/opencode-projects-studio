@@ -8,6 +8,7 @@
  */
 const path = require("node:path")
 const fs = require("node:fs")
+const { spawn } = require("node:child_process")
 const electron = require("electron")
 
 const git = require("./git.cjs")
@@ -204,6 +205,33 @@ function senderWindow(event) {
 }
 
 /**
+ * A fresh blank tab in the system's browser, brought to the front.
+ *
+ * `about:blank` is what a new tab is when no page is named, and the system's own
+ * opener is what puts it in the browser that is already running: Chrome hands
+ * the request to the live instance, which opens the tab and raises its window
+ * rather than starting a second browser. The spawn is detached — the tab
+ * outlives this call, and a browser that has to start must not keep the app
+ * alive — and its output is discarded, since nothing waits on it.
+ */
+function openBrowserTab() {
+  const url = "about:blank"
+  const [command, args] =
+    process.platform === "darwin"
+      ? ["open", [url]]
+      : process.platform === "win32"
+        ? ["cmd", ["/c", "start", "", url]]
+        : ["xdg-open", [url]]
+  try {
+    const child = spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true })
+    child.on("error", (error) => console.error(`[main] could not open a browser tab: ${error.message}`))
+    child.unref()
+  } catch (error) {
+    console.error("[main] could not open a browser tab:", error)
+  }
+}
+
+/**
  * Install the application menu.
  *
  * The window is chromeless, so there is no menu bar to show: on Linux and
@@ -315,6 +343,7 @@ function registerIpc() {
   ipcMain.handle("shell:reveal", (_event, target) => {
     if (typeof target === "string" && target) shell.showItemInFolder(target)
   })
+  ipcMain.handle("shell:open-new-tab", () => openBrowserTab())
   ipcMain.handle("shell:open-external", (_event, url) => {
     // Only ever hand http(s) URLs to the OS browser.
     if (typeof url === "string" && /^https?:\/\//i.test(url)) return shell.openExternal(url)

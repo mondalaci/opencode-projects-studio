@@ -331,6 +331,8 @@ export interface DesktopBridge {
   audio: DesktopAudioApi
   shell: {
     reveal(target: string): Promise<void>
+    /** A fresh blank tab in the system browser, raised to the front. */
+    openNewTab(): Promise<void>
     openExternal(url: string): Promise<void>
     openPath(target: string): Promise<string>
     info(): Promise<AppInfo>
