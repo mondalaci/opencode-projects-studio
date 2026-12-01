@@ -15,9 +15,9 @@ const git = require("./git.cjs")
 const files = require("./files.cjs")
 const opencodeDb = require("./opencode-db.cjs")
 const runtimeConfig = require("./runtime-config.cjs")
-const { createNotifier } = require("./notifications.cjs")
+const { createNotifier, raiseWindow } = require("./notifications.cjs")
 const { startStaticServer } = require("./static-server.cjs")
-const { createStatusServer } = require("./status-server.cjs")
+const { createStatusServer, isSessionID } = require("./status-server.cjs")
 const photosBroker = require("./photos-broker.cjs")
 const searchService = require("./search-service.cjs")
 
@@ -48,6 +48,12 @@ const DEV_URL = process.env.KPS_DEV_URL || ""
 /** Optional path: render a screenshot of the first window and exit. */
 const CAPTURE_PATH = process.env.KPS_CAPTURE || ""
 const CAPTURE_DELAY_MS = Number(process.env.KPS_CAPTURE_DELAY ?? 4000)
+/**
+ * A conversation to open on the first load: the Cinnamon panel's tile click
+ * starts the studio with `KPS_OPEN_SESSION=<id>` when no window is running to
+ * answer its `/focus` request.
+ */
+const OPEN_SESSION = process.env.KPS_OPEN_SESSION || ""
 
 const BACKGROUND = "#1e1e1e"
 
@@ -66,6 +72,7 @@ let notifier = null
 let statusServer = null
 let detachStatus = null
 let detachHandoff = null
+let detachFocus = null
 
 /**
  * The renderer holds the attention rollup, so the web chat's picture is pushed
@@ -102,6 +109,19 @@ function handOff(request) {
     window.focus()
   }
   window.webContents.send("studio:handoff", request)
+}
+
+/**
+ * A `/focus` request names a conversation that already exists: raise the window
+ * and let the renderer open it, the same way a notification click does. The
+ * window is raised before the request goes out, so the conversation is on screen
+ * rather than opened behind another application.
+ */
+function focusSession(sessionID) {
+  const [window] = BrowserWindow.getAllWindows()
+  if (!window || window.isDestroyed()) return
+  raiseWindow(window)
+  window.webContents.send("attention:focus-session", sessionID)
 }
 
 /**
@@ -514,6 +534,7 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
     statusServer = createStatusServer()
     detachStatus = statusServer.onChange((picture) => broadcastStatus(picture))
     detachHandoff = statusServer.onHandoff((request) => handOff(request))
+    detachFocus = statusServer.onFocus((sessionID) => focusSession(sessionID))
     await statusServer.start()
 
     // The Google Photos picker's loopback listener. It lives in this process, so
@@ -565,12 +586,21 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
       })
       url = `http://127.0.0.1:${port}/`
     }
-    console.log(`[main] loading ${url}`)
+    // The panel's tile click may have started us on a conversation. The renderer
+    // reads `session` from the URL (src/utils/url.ts), so it opens on the first
+    // paint instead of on the project's newest chat. A window re-created later
+    // (macOS `activate`) gets the plain URL: that hand-off was for the first run.
+    let initialUrl = url
+    if (isSessionID(OPEN_SESSION)) {
+      initialUrl += (url.includes("?") ? "&" : "?") + "session=" + encodeURIComponent(OPEN_SESSION)
+      console.log(`[main] opening session ${OPEN_SESSION} on the first load`)
+    }
+    console.log(`[main] loading ${initialUrl}`)
 
     // macOS ignores the window `icon` option; the dock icon is set separately.
     if (process.platform === "darwin" && app.dock && ICON_IMAGE) app.dock.setIcon(ICON_IMAGE)
 
-    createWindow(url)
+    createWindow(initialUrl)
 
     // Notifications are the only native attention surface left: the window names
     // the conversation and the renderer decides when it is worth a popup. The
@@ -593,6 +623,8 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
     detachStatus = null
     detachHandoff?.()
     detachHandoff = null
+    detachFocus?.()
+    detachFocus = null
     statusServer?.stop()
     statusServer = null
     void photosBroker.stop()

@@ -1,12 +1,17 @@
 /**
- * The loopback endpoint behind the web chat's status dots and the launcher's
- * handoff.
+ * The loopback endpoint behind the web chat's status dots, the launcher's
+ * handoff, and the panel's jump to a conversation.
  *
  * A browser tab cannot be reached, so it pushes: it POSTs a small JSON report
  * (`/status`) whenever its conversations change, on a heartbeat, and once more
  * as a beacon as it unloads. This server is the receiving half — it validates
  * what arrives, remembers the newest report per tab and hands the whole picture
  * to whoever is listening (the main process, which forwards it to the renderer).
+ *
+ * `/focus` is the other direction for a conversation that already exists: a
+ * local caller such as the Cinnamon panel posts `?session=<id>`, the main
+ * process raises the window, and the renderer opens that conversation. It is the
+ * same path a notification click takes.
  *
  * `/handoff` is the same idea in the other direction: a local caller such as
  * x11launch asks for a new conversation, and the main process turns that into a
@@ -51,6 +56,13 @@ const MAX_CONVERSATIONS = 40
 const MAX_TITLE = 200
 const MAX_REASON = 80
 const MAX_URL = 500
+
+/** A session id the studio can open: `ses_` and URL-safe characters. */
+const SESSION_ID = /^ses_[A-Za-z0-9_-]+$/
+
+function isSessionID(value) {
+  return typeof value === "string" && SESSION_ID.test(value)
+}
 
 const STATE_ORDER = ["blocked", "working", "done", "idle"]
 
@@ -187,6 +199,7 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
   const clients = new Map()
   const listeners = new Set()
   const handoffListeners = new Set()
+  const focusListeners = new Set()
   let server = null
   let sweepTimer = null
 
@@ -303,6 +316,31 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
 
     if (req.method === "OPTIONS") {
       send(res, 204, "")
+      return
+    }
+    if (url.pathname === "/focus") {
+      // GET so a caller can be as simple as `curl` or a one-line opener; POST
+      // is accepted for symmetry with the rest of the endpoint.
+      if (req.method !== "GET" && req.method !== "POST") {
+        send(res, 405, JSON.stringify({ error: "method not allowed" }))
+        req.resume()
+        return
+      }
+      // Nothing is read from the body; a POST may still carry one.
+      req.resume()
+      const session = url.searchParams.get("session")?.trim() ?? ""
+      if (!isSessionID(session)) {
+        send(res, 400, JSON.stringify({ error: "unusable session" }))
+        return
+      }
+      for (const listener of focusListeners) {
+        try {
+          listener(session)
+        } catch (error) {
+          console.warn("[status] focus listener failed:", error?.message ?? error)
+        }
+      }
+      send(res, 202, JSON.stringify({ ok: true, session }))
       return
     }
     if (url.pathname === "/handoff") {
@@ -432,6 +470,7 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
       server = null
       clients.clear()
       handoffListeners.clear()
+      focusListeners.clear()
     },
 
     /** The live picture, for the renderer's first paint and for a manual look. */
@@ -453,7 +492,17 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
       handoffListeners.add(listener)
       return () => handoffListeners.delete(listener)
     },
+
+    /**
+     * Subscribe to conversation requests from `/focus`; returns an unsubscribe
+     * function. The listener owns the window, so it is what actually raises it
+     * and opens the conversation.
+     */
+    onFocus(listener) {
+      focusListeners.add(listener)
+      return () => focusListeners.delete(listener)
+    },
   }
 }
 
-module.exports = { createStatusServer, PREFERRED_PORT, EXPIRY_MS }
+module.exports = { createStatusServer, PREFERRED_PORT, EXPIRY_MS, isSessionID }

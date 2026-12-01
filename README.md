@@ -99,6 +99,12 @@ reorganises it around projects instead of conversations:
   what x11launch's Ctrl+Enter uses. x11launch's Enter is the caller this exists
   for; the reply `202` means the request was taken, not that the turn has
   finished.
+- **Jumping to a conversation** — the Cinnamon panel's agent tiles open their
+  conversation here: a `GET /focus?session=<id>` to the same endpoint raises the
+  window and opens that conversation, the path a notification click takes. When
+  no window is running, the panel starts the app with `KPS_OPEN_SESSION=<id>` in
+  its environment and the id is added to the URL as `?session=<id>` for the
+  first load.
 
 Chat and diffs share the centre pane: opening a diff replaces the conversation
 until you go back (the `←` button or `Esc`).
