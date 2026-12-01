@@ -268,6 +268,18 @@ let savedRange: Range | null = null
 let echoed = ""
 
 /**
+ * The invisible character that gives a line box to a line with nothing on it.
+ *
+ * `white-space: pre-wrap` does not collapse the text, but it does hang a break
+ * that ends it: the newline keeps no line box, so a break typed at the end of the
+ * prompt is not drawn until a character follows it — the first Shift+Enter looks
+ * like it did nothing. An empty line's only content is a zero-width space, so
+ * this is what makes the line real, and the serializer drops it again so it never
+ * reaches the prompt.
+ */
+const HANGING_BREAK = "\u200b"
+
+/**
  * Walk the editor's DOM into the text the prompt carries.
  *
  * A chip stands for its token: the token is not in the visible tree (the
@@ -340,8 +352,18 @@ function placeCaretAtEnd() {
   const root = editor.value
   if (!root) return
   const range = document.createRange()
-  range.selectNodeContents(root)
-  range.collapse(false)
+  const last = root.lastChild
+  const tail = last?.nodeType === Node.TEXT_NODE ? (last.textContent ?? "") : ""
+  if (tail.endsWith(HANGING_BREAK)) {
+    // The filler holds the last line open; it is not where the caret belongs.
+    // Landing after it would make the first Backspace collapse the line rather
+    // than remove the break that made it.
+    range.setStart(last!, tail.length - 1)
+    range.collapse(true)
+  } else {
+    range.selectNodeContents(root)
+    range.collapse(false)
+  }
   const selection = window.getSelection()
   selection?.removeAllRanges()
   selection?.addRange(range)
@@ -363,24 +385,43 @@ function ensureLineBefore(node: Node) {
     prev.nodeType === Node.ELEMENT_NODE &&
     ((prev as HTMLElement).dataset.kind === "image" || (prev as HTMLElement).tagName === "BR")
   if (!empty && !atom) return
-  node.parentNode?.insertBefore(document.createTextNode("\u200b"), node)
+  node.parentNode?.insertBefore(document.createTextNode(HANGING_BREAK), node)
+}
+
+/**
+ * Whether the caret already sits before the filler that holds its line open.
+ *
+ * The filler is invisible and never reaches the prompt, but writing a second one
+ * every time the key is pressed would still be litter.
+ */
+function lineIsHeld(range: Range): boolean {
+  const root = editor.value
+  if (!root) return false
+  const rest = range.cloneRange()
+  rest.selectNodeContents(root)
+  rest.setStart(range.startContainer, range.startOffset)
+  return rest.toString().startsWith(HANGING_BREAK)
 }
 
 /**
  * Put a node at the caret and leave the caret after it.
  *
  * `trailing` adds the space a chip needs so typing continues on the far side of
- * the picture rather than inside its element.
+ * the picture rather than inside its element. `filler` is written after the node
+ * and holds the line it starts open — see `HANGING_BREAK` — with the caret left
+ * before it, so Backspace takes the break rather than the invisible filler.
  */
-function insertAtCaret(node: Node, trailing = false) {
+function insertAtCaret(node: Node, trailing = false, filler = "") {
   const root = editor.value
   if (!root) return
   const range = currentRange()
   root.focus()
   range.deleteContents()
   const tail = trailing ? document.createTextNode(" ") : null
+  const hold = filler && !lineIsHeld(range) ? document.createTextNode(filler) : null
   const fragment = document.createDocumentFragment()
   fragment.append(node)
+  if (hold) fragment.append(hold)
   if (tail) fragment.append(tail)
   range.insertNode(fragment)
   if (node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).dataset.kind === "image") {
@@ -389,6 +430,8 @@ function insertAtCaret(node: Node, trailing = false) {
   const after = document.createRange()
   if (tail) {
     after.setStart(tail, 1)
+  } else if (hold) {
+    after.setStartBefore(hold)
   } else {
     after.setStartAfter(node)
   }
@@ -471,6 +514,10 @@ function rebuildEditor() {
     at = index + attachment.token.length
   }
   if (at < value.length) fragment.append(document.createTextNode(value.slice(at)))
+  // A draft that ends with a break needs the filler in the DOM too: rebuilt as
+  // a bare trailing newline it would be a line the reader cannot see and the
+  // caret cannot stand on.
+  if (value.endsWith("\n")) fragment.append(document.createTextNode(HANGING_BREAK))
   root.replaceChildren(fragment)
   echoed = value
   syncMenu()
@@ -565,7 +612,9 @@ function onPaste(event: ClipboardEvent) {
   const text = event.clipboardData?.getData("text/plain")
   if (text) {
     event.preventDefault()
-    insertAtCaret(document.createTextNode(text))
+    // A pasted text that ends on a break needs the filler for the same reason a
+    // typed one does.
+    insertAtCaret(document.createTextNode(text), false, text.endsWith("\n") ? HANGING_BREAK : "")
   }
 }
 
@@ -786,10 +835,12 @@ function onKeydown(event: KeyboardEvent) {
   if (menuOpen.value && handleMenuKey(event)) return
   if (event.key !== "Enter") return
   // Shift+Enter is a newline, written as a text node so it is one line in the
-  // prompt too (a <br> would need translating back).
+  // prompt too (a <br> would need translating back). The filler after it is what
+  // gives the break a line of its own: hanging at the end of the text, it would
+  // not be drawn, so one press of the key would look like nothing.
   if (event.shiftKey) {
     event.preventDefault()
-    insertAtCaret(document.createTextNode("\n"), false)
+    insertAtCaret(document.createTextNode("\n"), false, HANGING_BREAK)
     return
   }
   if (event.isComposing) return
