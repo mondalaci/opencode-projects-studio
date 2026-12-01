@@ -17,13 +17,40 @@ const viewport = ref<HTMLElement | null>(null)
 const content = ref<HTMLElement | null>(null)
 const pinned = ref(true)
 
+/**
+ * Where the reader left each conversation: the message they had at the top of
+ * the thread and where it sat, whether they were following the end, and the
+ * turns they had opened again in the compact view.
+ *
+ * Coming back to a conversation should land on the line they were reading, not
+ * on the last one — leaving it, opening another and returning is not a request to
+ * skip to the end. A conversation they left at its end is remembered as such and
+ * still followed on return, so a turn streaming there picks up exactly where it
+ * would have. The opened turns belong here too: a folded turn is shorter, so
+ * putting the reader back without it would land them on a different line.
+ *
+ * A conversation this view has not shown yet has no entry, and opens at its end,
+ * which is where a reader who has never been in it wants to start.
+ */
+interface Place {
+  /** The offset from the top of the thread, for a row that is no longer there. */
+  top: number
+  /** The row at the top edge of the thread, and its own offset from that edge. */
+  anchor: { id: string; offset: number } | null
+  pinned: boolean
+  opened: Set<string>
+}
+
+const places = new Map<string, Place>()
+
 /** What the scrollbar's ticks mark: the prompts, in the order they were asked. */
 const promptIDs = computed(() => conversation.value.filter((message) => message.type === "user").map((message) => message.id))
 
 /**
  * Turns the reader has opened again in the compact view, by the prompt that
- * opened them. Expansion belongs to the view rather than to the conversation: a
- * turn opened to see what a call did folds away again with the next session.
+ * opened them. Expansion belongs to the view rather than to the conversation, but
+ * it is remembered per conversation: coming back to one shows the turns that were
+ * opened in it, and leaves another conversation's folded.
  */
 const opened = ref<Set<string>>(new Set())
 
@@ -198,6 +225,88 @@ function atEnd(el = viewport.value) {
   return !!el && el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_EPSILON
 }
 
+/**
+ * The message rows as last collected, and whether the conversation has changed
+ * since.
+ *
+ * Locating the row under an edge is a walk of the content's messages, and the
+ * thread is the wrong place to do one per scroll frame: a long conversation is
+ * hundreds of thousands of nodes. The rows' ids are what change when the thread
+ * is rebuilt — a streamed token replaces the messages but not the rows — so the
+ * list is collected again on that and not on every scroll.
+ */
+let messageRows: HTMLElement[] = []
+let messageRowsStale = true
+
+watch(
+  () => rows.value.map((row) => row.message.id).join("\u0000"),
+  () => {
+    messageRowsStale = true
+  },
+)
+
+function messageRowList(): HTMLElement[] {
+  const root = content.value
+  if (!root) return []
+  // A row the browser has thrown away — the thread rebuilt for the same
+  // conversation, or one of its messages replaced — is not a list to search.
+  if (messageRowsStale || !messageRows.every((row) => row.isConnected)) {
+    messageRows = [...root.querySelectorAll<HTMLElement>("[data-message-id]")]
+    messageRowsStale = false
+  }
+  return messageRows
+}
+
+/**
+ * The message row the reader has at the top of the thread, and how far its own
+ * top sits from that edge — negative when the row begins above it.
+ *
+ * The offset from the top of the thread would do for a conversation whose height
+ * never changed, but the rows away from the viewport are laid out at an estimated
+ * height until they have been on screen (the bubbles' `content-visibility`), and
+ * the thread is rebuilt when it comes back. The same offset then points at a
+ * different message, so the message itself is what is remembered and what the
+ * thread is put back onto.
+ *
+ * The rows sit in document order and so their tops only ever go down: the row
+ * under the edge is the first whose bottom is below it, found by bisection.
+ */
+function anchorAt(el: HTMLElement): Place["anchor"] {
+  const list = messageRowList()
+  const edge = el.getBoundingClientRect().top
+  let low = 0
+  let high = list.length - 1
+  let found: HTMLElement | null = null
+  while (low <= high) {
+    const mid = (low + high) >> 1
+    if (list[mid].getBoundingClientRect().bottom <= edge) low = mid + 1
+    else {
+      found = list[mid]
+      high = mid - 1
+    }
+  }
+  const id = found?.dataset.messageId
+  if (!found || !id) return null
+  return { id, offset: found.getBoundingClientRect().top - edge }
+}
+
+/** Keep where the reader is, so this conversation can be re-entered there. */
+function remember() {
+  const el = viewport.value
+  const id = currentSessionID.value
+  // The loading spinner is standing in for the conversation, so its geometry
+  // says nothing about where the reader is in it.
+  if (!el || !id || loading.value) return
+  places.set(id, {
+    top: el.scrollTop,
+    // A conversation at its end is followed there again; only a place higher up
+    // needs the message it was on.
+    anchor: pinned.value ? null : anchorAt(el),
+    pinned: pinned.value,
+    opened: opened.value,
+  })
+}
+
 function onScroll() {
   const el = viewport.value
   if (!el) return
@@ -211,7 +320,10 @@ function onScroll() {
     followed = null
     // Our own follow coming back. Anything else is the reader's move, and it is
     // judged below.
-    if (Math.abs(top - ours) <= BOTTOM_EPSILON) return
+    if (Math.abs(top - ours) <= BOTTOM_EPSILON) {
+      remember()
+      return
+    }
   }
   // While the thread is loading, the spinner stands in for the conversation and
   // the area is shorter than it was: the offset is clamped, and the viewport then
@@ -239,6 +351,7 @@ function onScroll() {
   const returning = down && isBusy.value && strayed && distance <= band
   pinned.value = distance <= BOTTOM_EPSILON || returning
   strayed = !pinned.value && distance > band
+  remember()
 }
 
 function detach() {
@@ -315,12 +428,53 @@ function pinToBottom(explicit = false) {
   if (!el || !pinned.value) return
   el.scrollTop = el.scrollHeight
   followed = el.scrollTop
+  remember()
 }
 
 /** The same, once the update that asked for it has reached the DOM. */
 async function scrollToBottom(explicit = false) {
   await nextTick()
   pinToBottom(explicit)
+}
+
+/**
+ * Put the reader back where they left this conversation, once it is on screen.
+ *
+ * Called when the shell finishes loading a conversation — and when the thread is
+ * mounted again over one that is already loaded. A conversation left at its end
+ * is followed again, while one left higher up is simply put back there, without
+ * the follow taking it anywhere.
+ *
+ * The offset is where this starts, but the row it was read off is what decides:
+ * the rows away from the viewport are laid out at estimated heights after the
+ * thread is rebuilt, so the same offset can land on a different message. The
+ * anchored row is put back at the edge it was at instead — and the correction is
+ * repeated by the callers' second pass, which is what settles it once those
+ * estimates have become real heights around the place it landed.
+ */
+async function restoreScroll() {
+  await nextTick()
+  const el = viewport.value
+  const id = currentSessionID.value
+  if (!el) return
+  const place = id ? places.get(id) : undefined
+  if (!place || place.pinned) {
+    pinned.value = true
+    pinToBottom(true)
+    return
+  }
+  pinned.value = false
+  followed = null
+  el.scrollTop = place.top
+  const row = place.anchor
+    ? messageRowList().find((item) => item.dataset.messageId === place.anchor?.id)
+    : undefined
+  if (row && place.anchor) {
+    const edge = el.getBoundingClientRect().top
+    el.scrollTop += row.getBoundingClientRect().top - edge - place.anchor.offset
+  }
+  lastTop = el.scrollTop
+  strayed = el.scrollHeight - el.scrollTop - el.clientHeight > el.clientHeight * RETURN_SCREENS
 }
 
 /**
@@ -357,12 +511,19 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  remember()
   follower?.disconnect()
   follower = null
 })
 
 watch(loading, (value) => {
-  if (!value) void scrollToBottom()
+  if (!value) {
+    void restoreScroll()
+    // The frame after, as on mount: the rows around the place the reader is put
+    // back on were laid out from an estimated height until they were on screen,
+    // and this is the pass that settles the position against their real ones.
+    requestAnimationFrame(() => void restoreScroll())
+  }
 })
 
 watch(scrollToBottomRequest, () => {
@@ -376,16 +537,33 @@ watch(scrollToBottomRequest, () => {
  * conversation continues below the fold. The button that answers it hangs at the
  * bottom of the window, in the composer's row, and only this element's scroll
  * geometry knows the answer.
+ *
+ * A conversation still loading has no geometry to answer with, so the button
+ * waits for the messages rather than flashing up on the empty spinner.
  */
-watch(pinned, (value) => { contentBelow.value = !value }, { immediate: true })
+watch(
+  [pinned, loading],
+  () => {
+    contentBelow.value = !pinned.value && !loading.value
+  },
+  { immediate: true },
+)
 
-watch(currentSessionID, () => {
-  pinned.value = true
-  followed = null
-  lastTop = 0
-  strayed = false
-  opened.value = new Set()
-}, { flush: "post" })
+watch(
+  currentSessionID,
+  (id) => {
+    // The conversation arriving takes back the state it was left in: a reader who
+    // was higher up must not be pulled to the bottom while it loads, and the
+    // turns they had opened there are opened again.
+    const place = id ? places.get(id) : undefined
+    pinned.value = !place || place.pinned
+    opened.value = new Set(place?.opened ?? [])
+    followed = null
+    lastTop = 0
+    strayed = false
+  },
+  { flush: "post" },
+)
 
 /**
  * A question or a permission card is appended to the conversation, which grows
@@ -402,14 +580,18 @@ watch(
 
 /**
  * Opening the thread — first load, a session switch, or coming back from the
- * diff view, which unmounts it — must show where the conversation got to rather
- * than start at the first message. The frame after covers content that takes a
- * moment to lay out, such as images and highlighted code.
+ * diff view, which unmounts it — shows the conversation where the reader left
+ * it, or at its end when they have never been in it. The follow is armed from
+ * the same memory: a conversation left at its end is still followed as it grows,
+ * while one left higher up is not dragged down first. The frame after covers
+ * content that takes a moment to lay out, such as images and highlighted code.
  */
 onMounted(() => {
-  pinned.value = true
-  void scrollToBottom()
-  requestAnimationFrame(() => void scrollToBottom())
+  const place = currentSessionID.value ? places.get(currentSessionID.value) : undefined
+  pinned.value = !place || place.pinned
+  if (place) opened.value = new Set(place.opened)
+  void restoreScroll()
+  requestAnimationFrame(() => void restoreScroll())
 })
 </script>
 
