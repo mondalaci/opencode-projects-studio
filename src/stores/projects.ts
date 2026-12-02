@@ -57,6 +57,31 @@ const recent = ref<Record<string, SessionInfo[]>>({})
 const costs = ref<Record<string, { cost: number; sessions: number }>>({})
 
 /**
+ * When each project's total was last asked for, and which reads are in flight.
+ *
+ * The report the total comes from is a walk of the project's whole history, and
+ * the server answers nothing else while it runs — so the reads are rationed by
+ * time rather than made whenever something might have moved the number, and two
+ * are never asked for at once.
+ */
+const costAskedAt = new Map<string, number>()
+const costReading = new Set<string>()
+
+/** How long a project's total stays good enough to keep showing. */
+const COST_TTL_MS = 30_000
+
+/**
+ * How long after a project is opened its total is asked for.
+ *
+ * Past the conversation's own loading: the read holds the server for most of a
+ * second, and a switch made in that window is the one that feels slow.
+ */
+const COST_SETTLE_MS = 1_500
+
+/** The pending "ask for the total once the view has settled". */
+let costTimer: ReturnType<typeof setTimeout> | null = null
+
+/**
  * Project directories this client has itself found to be gone.
  *
  * opencode archives a project when its folder disappears, but a stale twin row
@@ -279,18 +304,48 @@ export function useProjects() {
    * The report filters by project id, so the directory has to resolve to a known
    * project first. A failure keeps the previous total: a badge showing an older
    * number beats one that blinks away whenever a read fails.
+   *
+   * Asked for sparingly, because the report walks the project's whole history to
+   * answer it and the server serves nothing else meanwhile — half a second on a
+   * large project, every request of every client held behind it. The badge is a
+   * total, not a running figure, so a reading half a minute old is not worth
+   * stalling the app for: one read at a time, and none while the last answer is
+   * still fresh.
    */
   async function refreshCost(client: ServerClient, target: string) {
     if (!target) return
+    if (costReading.has(target)) return
+    if (Date.now() - (costAskedAt.get(target) ?? 0) < COST_TTL_MS) return
     const projectID = allEntries.value.find((entry) => entry.directory === target)?.project.id
     if (!projectID) return
+    costAskedAt.set(target, Date.now())
+    costReading.add(target)
     try {
       const stats = await client.sessionStats({ project: projectID, tools: "none" })
       if (!stats) return
       costs.value = { ...costs.value, [target]: { cost: stats.cost, sessions: stats.sessions } }
     } catch {
       /* keep the previous total */
+    } finally {
+      costReading.delete(target)
     }
+  }
+
+  /**
+   * Ask for a project's total once the view it belongs to has settled.
+   *
+   * Opening a project is the one moment the figure is definitely worth a read,
+   * and also the worst moment to make it: the conversation being opened is still
+   * on its way over the same server, and the read would hold it up. Waiting for
+   * the switch to finish is what keeps that off the way in.
+   */
+  function refreshCostSoon(client: ServerClient, target: string) {
+    if (!target) return
+    if (costTimer) clearTimeout(costTimer)
+    costTimer = setTimeout(() => {
+      costTimer = null
+      void refreshCost(client, target)
+    }, COST_SETTLE_MS)
   }
 
   /** Register a freshly created or updated conversation as a project's newest. */
@@ -560,6 +615,14 @@ export function useProjects() {
     costs.value = {}
     loading.value = false
     missing.value = {}
+    // The totals were read from the server being left behind, so neither they
+    // nor the times they were asked for mean anything on the next one.
+    costAskedAt.clear()
+    costReading.clear()
+    if (costTimer) {
+      clearTimeout(costTimer)
+      costTimer = null
+    }
   }
 
   return {
@@ -577,6 +640,7 @@ export function useProjects() {
     recentFor,
     costFor,
     refreshCost,
+    refreshCostSoon,
     findSession,
     setLatest,
     forgetChat,

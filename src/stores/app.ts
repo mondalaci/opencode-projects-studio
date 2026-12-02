@@ -41,8 +41,11 @@ export function useApp() {
     await sessions.load(client, server.directory.value)
     // The header's cost badge is this project's whole spend; the list it was
     // just read from pages at fifty rows, so the total comes from the stats.
+    // Asked for after the switch has settled rather than during it — the report
+    // holds the server for the length of the project's history, and the
+    // conversation being opened is still on its way over that same server.
     const directory = server.directory.value
-    if (directory) void projects.refreshCost(client, directory)
+    if (directory) projects.refreshCostSoon(client, directory)
     live.start(client, { onSessionMoved: followSessionMove })
   }
 

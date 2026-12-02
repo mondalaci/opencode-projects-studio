@@ -489,14 +489,16 @@ export function useLive() {
     if (!focusHooked && typeof window !== "undefined") {
       // Events are not replayed, so a window that was hidden or unfocused may
       // have missed a whole turn — re-read once when it comes back.
+      //
+      // The conversation only: the project's total is not re-read here. That
+      // report is a walk of the project's whole history, and the server answers
+      // nothing else while it runs, so asking on every return to the window put
+      // half a second of silence in front of whatever the reader did next —
+      // which is usually opening a conversation. A total that ends a turn late
+      // is a fair price; the badge catches up on the next end, or on the next
+      // time the project is opened.
       window.addEventListener("focus", () => {
-        if (activeClient) {
-          void chat.reconcile(activeClient)
-          // The same stretch of silence may hold a finished turn, which moves
-          // the open project's total.
-          const directory = server.directory.value
-          if (directory) void projects.refreshCost(activeClient, directory)
-        }
+        if (activeClient) void chat.reconcile(activeClient)
       })
       focusHooked = true
     }

@@ -30,8 +30,11 @@ reorganises it around projects instead of conversations:
   the subject — naming the same project on every row would just repeat the header
   down the list. Beside the name sits the project's all-time spend, read from the
   server's usage statistics rather than summed from the listed rows, which page at
-  fifty and would cap the total. The divider between them drags to give either
-  half more room
+  fifty and would cap the total. That report walks the project's whole history to
+  answer it and the server serves nothing else meanwhile, so it is asked for once
+  the switch has settled rather than during it, and at most once a half minute:
+  the figure can trail a turn by that much, which a total is worth. The divider
+  between them drags to give either half more room
   (double-click evens them out, or focus it and use the arrows), and the share is
   remembered. The open project is chosen from the **project switcher** at the top
   of the bottom half (`Ctrl`+`R`, or `Alt`+`P`), which searches projects as it is
