@@ -98,12 +98,54 @@ marked.use({
  */
 const ALLOWED_URI = /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|file):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i
 
+/**
+ * Rendered HTML, by the markdown that produced it.
+ *
+ * Opening a conversation builds every one of its rows again, so a block read a
+ * second time is parsed and sanitized again — and the reasoning of a long turn
+ * is tens of kilobytes through marked and DOMPurify, which is the most
+ * expensive thing the thread does. Neither depends on anything but the text, so
+ * the answer is remembered: returning to a conversation, or a block redrawn
+ * after an edit above it, costs a lookup instead of a parse.
+ *
+ * Bounded in both count and size, oldest entry first out, because a rendered
+ * block is larger than the markdown it came from and a long conversation read
+ * in full must not leave the whole of itself behind. What is evicted is what the
+ * reader stopped drawing a while ago.
+ */
+const rendered = new Map<string, string>()
+const RENDERED_MAX_ENTRIES = 300
+const RENDERED_MAX_CHARS = 8_000_000
+let renderedChars = 0
+
+function remember(text: string, out: string): string {
+  rendered.set(text, out)
+  renderedChars += out.length
+  while (rendered.size > RENDERED_MAX_ENTRIES || renderedChars > RENDERED_MAX_CHARS) {
+    const oldest = rendered.keys().next()
+    if (oldest.done) break
+    renderedChars -= rendered.get(oldest.value)?.length ?? 0
+    rendered.delete(oldest.value)
+  }
+  return out
+}
+
 const html = computed(() => {
-  const raw = marked.parse(props.text ?? "", { async: false }) as string
-  return DOMPurify.sanitize(raw, {
-    ADD_ATTR: ["target", "rel"],
-    ALLOWED_URI_REGEXP: ALLOWED_URI,
-  })
+  const text = props.text ?? ""
+  const cached = rendered.get(text)
+  if (cached !== undefined) {
+    // Re-inserted, so the one being drawn is the last to be evicted.
+    rendered.delete(text)
+    rendered.set(text, cached)
+    return cached
+  }
+  return remember(
+    text,
+    DOMPurify.sanitize(marked.parse(text, { async: false }) as string, {
+      ADD_ATTR: ["target", "rel"],
+      ALLOWED_URI_REGEXP: ALLOWED_URI,
+    }),
+  )
 })
 
 /** Fence names that mean "no highlighting", which is what an unlabelled block means too. */
