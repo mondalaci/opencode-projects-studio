@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import "katex/dist/katex.min.css"
 import { computed, createApp, onBeforeUnmount, onMounted, ref, watch, type App as VueApp } from "vue"
-import { marked, type TokenizerAndRendererExtension } from "marked"
-import DOMPurify from "dompurify"
 import { openImage } from "@/stores/lightbox"
 import { useFileViewer } from "@/stores/fileViewer"
 import { useApp } from "@/stores/app"
 import { useServer } from "@/stores/server"
 import { desktopBridge } from "@/api/desktop"
 import hljs from "highlight.js/lib/common"
-import { MESSAGE_ID_HEADER, SESSION_ID, codeSpanLink, messageIdLink, sessionFromHref, sessionLink } from "@/utils/linkify"
-import { mathExtensions } from "@/utils/math"
+import { sessionFromHref } from "@/utils/linkify"
+import { renderMarkdown } from "@/utils/markdown"
 import PronunciationBlock from "./PronunciationBlock.vue"
 import { parsePronunciation } from "@/utils/pronunciation"
 
@@ -93,126 +91,16 @@ function onClick(event: MouseEvent) {
   void fileViewer.open(server.directory.value, path)
 }
 
-marked.setOptions({ gfm: true, breaks: true })
-
 /**
- * An identifier in a reply, linked, as a marked inline extension.
+ * Rendered HTML for the block.
  *
- * GFM links a URL and leaves everything else as the words it is written with,
- * and a reply is the one place the plain-text `linkify` never reaches. Marked is
- * where the rest of them belong, because the link is made while the markdown is
- * tokenized: an identifier inside a code span or a fenced block stays code. A
- * URL there is the exception, handled by the code-span renderer below.
- *
- * `pattern` is the same one `linkify` matches, asked about one position at a
- * time, which is all a tokenizer is ever handed; `start` is what keeps the scan
- * from walking a paragraph character by character to find it.
+ * The renderer itself — its extensions, its sanitizer, its memo — belongs to the
+ * app rather than to this component: `marked`'s configuration is global, and
+ * `<script setup>` runs per instance, so registering it here made every block of
+ * a conversation extend the registry the next block was tokenized against. See
+ * `utils/markdown`.
  */
-function linkExtension(
-  name: string,
-  pattern: RegExp,
-  link: (match: string) => string,
-): TokenizerAndRendererExtension {
-  const at = new RegExp(`^${pattern.source}`, pattern.flags.replace("g", ""))
-  return {
-    name,
-    level: "inline",
-    start(src) {
-      const index = src.search(pattern)
-      return index < 0 ? undefined : index
-    },
-    tokenizer(src) {
-      const match = at.exec(src)
-      if (!match) return undefined
-      return { type: name, raw: match[0], text: match[0] }
-    },
-    renderer(token) {
-      return link(token.text)
-    },
-  }
-}
-
-marked.use({
-  // A formula is claimed here too, before a `$` in the prose is taken for money.
-  extensions: [
-    ...mathExtensions(),
-    linkExtension("messageId", MESSAGE_ID_HEADER, messageIdLink),
-    linkExtension("sessionId", SESSION_ID, sessionLink),
-  ],
-  renderer: {
-    /**
-     * A reply writes its links in backticks to keep the sentence's punctuation
-     * out of them, which leaves a URL reading as a grey chip that does nothing
-     * when clicked. A span that is exactly a URL is a destination, so it renders
-     * as the link it would have been bare; anything else in backticks — a
-     * command, a path — is code, and `false` hands it to marked's own renderer.
-     */
-    codespan({ text }) {
-      return codeSpanLink(text) ?? false
-    },
-  },
-})
-
-/**
- * DOMPurify's default scheme list, with `file:` added.
- *
- * A reply may name a local picture as `file:///home/…`, and the default policy
- * drops the `src` as an unknown scheme before the thread can resolve it. The
- * thread hands such a source to the main process and shows the returned data
- * URL, so the renderer never loads a `file:` URL itself; this only lets the
- * path through to be recognized.
- */
-const ALLOWED_URI = /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|file):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i
-
-/**
- * Rendered HTML, by the markdown that produced it.
- *
- * Opening a conversation builds every one of its rows again, so a block read a
- * second time is parsed and sanitized again — and the reasoning of a long turn
- * is tens of kilobytes through marked and DOMPurify, which is the most
- * expensive thing the thread does. Neither depends on anything but the text, so
- * the answer is remembered: returning to a conversation, or a block redrawn
- * after an edit above it, costs a lookup instead of a parse.
- *
- * Bounded in both count and size, oldest entry first out, because a rendered
- * block is larger than the markdown it came from and a long conversation read
- * in full must not leave the whole of itself behind. What is evicted is what the
- * reader stopped drawing a while ago.
- */
-const rendered = new Map<string, string>()
-const RENDERED_MAX_ENTRIES = 300
-const RENDERED_MAX_CHARS = 8_000_000
-let renderedChars = 0
-
-function remember(text: string, out: string): string {
-  rendered.set(text, out)
-  renderedChars += out.length
-  while (rendered.size > RENDERED_MAX_ENTRIES || renderedChars > RENDERED_MAX_CHARS) {
-    const oldest = rendered.keys().next()
-    if (oldest.done) break
-    renderedChars -= rendered.get(oldest.value)?.length ?? 0
-    rendered.delete(oldest.value)
-  }
-  return out
-}
-
-const html = computed(() => {
-  const text = props.text ?? ""
-  const cached = rendered.get(text)
-  if (cached !== undefined) {
-    // Re-inserted, so the one being drawn is the last to be evicted.
-    rendered.delete(text)
-    rendered.set(text, cached)
-    return cached
-  }
-  return remember(
-    text,
-    DOMPurify.sanitize(marked.parse(text, { async: false }) as string, {
-      ADD_ATTR: ["target", "rel"],
-      ALLOWED_URI_REGEXP: ALLOWED_URI,
-    }),
-  )
-})
+const html = computed(() => renderMarkdown(props.text ?? ""))
 
 /** Fence names that mean "no highlighting", which is what an unlabelled block means too. */
 const PLAIN_LANGUAGES = new Set(["plaintext", "text", "txt"])
