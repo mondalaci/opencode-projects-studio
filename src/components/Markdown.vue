@@ -5,10 +5,11 @@ import { marked, type TokenizerAndRendererExtension } from "marked"
 import DOMPurify from "dompurify"
 import { openImage } from "@/stores/lightbox"
 import { useFileViewer } from "@/stores/fileViewer"
+import { useApp } from "@/stores/app"
 import { useServer } from "@/stores/server"
 import { desktopBridge } from "@/api/desktop"
 import hljs from "highlight.js/lib/common"
-import { MESSAGE_ID_HEADER, SESSION_ID, codeSpanLink, messageIdLink, sessionLink } from "@/utils/linkify"
+import { MESSAGE_ID_HEADER, SESSION_ID, codeSpanLink, messageIdLink, sessionFromHref, sessionLink } from "@/utils/linkify"
 import { mathExtensions } from "@/utils/math"
 import PronunciationBlock from "./PronunciationBlock.vue"
 import { parsePronunciation } from "@/utils/pronunciation"
@@ -63,10 +64,10 @@ function localFile(href: string): string | null {
 }
 
 /**
- * A click inside the rendered markdown: an image enlarges, a linked local file
- * opens in the read-only file view, and everything else — a URL, a mail link —
- * keeps the browser's own click, so the main process can hand it to the OS
- * browser as it always has.
+ * A click inside the rendered markdown: an image enlarges, a linked conversation
+ * opens in the thread's place, a linked local file opens in the read-only file
+ * view, and everything else — a URL, a mail link — keeps the browser's own
+ * click, so the main process can hand it to the OS browser as it always has.
  */
 function onClick(event: MouseEvent) {
   const target = event.target as HTMLElement | null
@@ -77,7 +78,16 @@ function onClick(event: MouseEvent) {
   }
   const anchor = target.closest("a")
   if (!anchor) return
-  const path = localFile(anchor.getAttribute("href") ?? "")
+  const href = anchor.getAttribute("href") ?? ""
+  const session = sessionFromHref(href)
+  if (session) {
+    // The reader asked for another conversation, which is a view change rather
+    // than a page load; the address bar follows so a reload comes back to it.
+    event.preventDefault()
+    void useApp().openSessionByID(session)
+    return
+  }
+  const path = localFile(href)
   if (!path) return
   event.preventDefault()
   void fileViewer.open(server.directory.value, path)

@@ -6,7 +6,7 @@ import { drawnBlocks, readableBlock } from "@/utils/blocks"
 import { formatCost, formatDateTime, formatTokens } from "@/utils/format"
 import { endedAtOutputLimit } from "@/utils/truncation"
 import { composedMessage } from "@/utils/compose"
-import { linkify } from "@/utils/linkify"
+import { linkify, sessionFromHref } from "@/utils/linkify"
 import { userSegments } from "@/utils/mentions"
 import { isStop } from "@/utils/stop"
 import { heldModifier } from "@/stores/shortcuts"
@@ -66,6 +66,23 @@ const isAssistant = computed(() => props.message.type === "assistant")
 const userContent = computed(() =>
   props.message.type === "user" ? userSegments(props.message.text, props.message.files) : [],
 )
+
+/**
+ * A click on a link in a prompt.
+ *
+ * A prompt is read verbatim, so it goes through `linkify` rather than markdown,
+ * and a conversation it names is a link like any other. Opening it here keeps
+ * the click from being a page load: the reader asked for another conversation,
+ * not for the app to start again.
+ */
+function onUserTextClick(event: MouseEvent) {
+  const anchor = (event.target as HTMLElement | null)?.closest("a")
+  if (!anchor) return
+  const session = sessionFromHref(anchor.getAttribute("href") ?? "")
+  if (!session) return
+  event.preventDefault()
+  void app.openSessionByID(session)
+}
 
 /**
  * The assistant's blocks, as the thread draws them.
@@ -324,7 +341,7 @@ function isCompose(block: AssistantToolBlock): boolean {
         <template v-if="isUser">
           <!-- Text and pictures alternate in the order they were written; the
                tokens that anchor the files are part of the text, not shown. -->
-          <div v-if="userContent.length" class="user-text">
+          <div v-if="userContent.length" class="user-text" @click="onUserTextClick">
             <template v-for="(segment, index) in userContent" :key="index">
               <span v-if="segment.type === 'text'" v-html="linkify(segment.text)"></span>
               <PartFile

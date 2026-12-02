@@ -16,8 +16,16 @@
 /** The Gmail account a Message-ID opens in. */
 const GMAIL_ACCOUNT = 0
 
-/** The browser chat a session id opens in. */
-const WEB_CHAT_ORIGIN = "http://chat.localhost"
+/**
+ * The parameter a session id travels in.
+ *
+ * The studio is the chat itself now, and it already reads its first
+ * conversation from `?session=` in its own address, so a link to a conversation
+ * is a link to the app's own page with that parameter on it. It stays relative:
+ * the app is served from a loopback port picked at launch, which no link
+ * written in advance can name.
+ */
+const SESSION_PARAM = "session"
 
 /**
  * A mail header's identifier: the `Message-ID:` label together with the
@@ -37,6 +45,9 @@ export const MESSAGE_ID_HEADER = /Message-ID:[ \t]*<([^<>\s]+@[^<>\s]+)>/i
  * cannot be one.
  */
 export const SESSION_ID = /\bses_[A-Za-z0-9]{16,}/
+
+/** A session id that is the whole string, which is what a link parameter holds. */
+const SESSION_ID_WHOLE = /^ses_[A-Za-z0-9]{16,}$/
 
 /**
  * What becomes a link: a URL — the forms GFM autolinks, an explicit scheme or
@@ -144,16 +155,49 @@ export function codeSpanLink(text: string): string | null {
 /**
  * A session id as the link that opens it.
  *
- * A conversation belongs to the server rather than to either client, so there is
- * no page in the app's own tree to point at — but this machine serves the
- * browser chat on a hostname of its own, and a session id opens there. The link
- * is absolute for that reason and for the next one: the studio sends an external
- * link to the OS browser, so pointing at a conversation does not throw away the
- * one on screen.
+ * The link is the app's own page with the conversation named in `?session=`,
+ * because the studio is the client the reader is in. It deliberately opens in
+ * this window rather than a new one: a conversation is a place in the app, not
+ * a document elsewhere, and an external target would hand the address to the OS
+ * browser, which has no bridge to the server behind the window.
  */
 export function sessionLink(sessionId: string): string {
-  const href = `${WEB_CHAT_ORIGIN}/?session=${encodeURIComponent(sessionId)}`
-  return `<a href="${escapeHtml(href)}" target="_blank" rel="noreferrer">${escapeHtml(sessionId)}</a>`
+  const href = `?${SESSION_PARAM}=${encodeURIComponent(sessionId)}`
+  return `<a href="${escapeHtml(href)}">${escapeHtml(sessionId)}</a>`
+}
+
+/**
+ * The browser chat that used to open a conversation from a hostname of its own.
+ *
+ * It is gone, but mail and notes written while it ran still carry links in its
+ * shape, so those are read as the conversation they name rather than sent to a
+ * browser that has nothing to answer with.
+ */
+const LEGACY_WEB_CHAT_HOST = "chat.localhost"
+
+/**
+ * The conversation a link written by `sessionLink` names, or `null`.
+ *
+ * Read from the click rather than trusted from the markup, so a link that has
+ * been edited, or any other `?session=` address in a message, still resolves to
+ * the one conversation it can mean. Only the app's own page and the old browser
+ * chat's qualify; the value has to look like an id at all, since an empty or
+ * unrelated parameter is not a conversation to open.
+ */
+export function sessionFromHref(href: string): string | null {
+  if (!href) return null
+  let url: URL
+  try {
+    // A relative link — what `sessionLink` writes — is read against a base that
+    // stands in for the app's own origin.
+    url = new URL(href, "http://studio.invalid")
+  } catch {
+    return null
+  }
+  if (url.pathname !== "/") return null
+  if (url.hostname !== "studio.invalid" && url.hostname !== LEGACY_WEB_CHAT_HOST) return null
+  const id = url.searchParams.get(SESSION_PARAM)
+  return id && SESSION_ID_WHOLE.test(id) ? id : null
 }
 
 /** The given plain text as HTML, with every identifier in it a link. */
