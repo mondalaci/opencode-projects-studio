@@ -112,6 +112,16 @@ export interface PromptInput {
 }
 
 /**
+ * The largest page of messages the endpoint will return.
+ *
+ * It refuses anything above this (`Expected a value less than or equal to 200`),
+ * and its own default is fifty — a quarter of it. Reading a conversation whole is
+ * a walk of these pages, so the size is what decides whether a long one costs a
+ * dozen round trips or three.
+ */
+const MESSAGE_PAGE_MAX = 200
+
+/**
  * Thin client over the opencode **v2** HTTP API (`/api/*`).
  *
  * Auth is HTTP Basic; the server always requires it. Instance-scoped endpoints
@@ -572,20 +582,28 @@ export class ServerClient {
    * page was ordered — so following it to the end collects the whole session.
    * A cursor carries its own direction, so only the first request states one.
    *
+   * The pages are asked for at the largest size the endpoint takes, because
+   * they are followed one after another: at the default of fifty, a long
+   * conversation is a dozen round trips that must all land before the thread can
+   * be drawn, and a request that size is a whole frame on a slow disk anyway.
+   *
    * `maxPages` is a guard against a cursor that never terminates, not a limit on
-   * the conversation: at the server's page size it is thousands of messages.
+   * the conversation: at `MESSAGE_PAGE_MAX` it is tens of thousands of messages.
    */
   async allMessages(
     sessionID: string,
     opts: RequestOptions & { limit?: number; maxPages?: number } = {},
   ): Promise<SessionMessage[]> {
-    const { limit, maxPages = 200, ...rest } = opts
+    const { limit = MESSAGE_PAGE_MAX, maxPages = 200, ...rest } = opts
     const messages: SessionMessage[] = []
     let cursor: string | undefined
     for (let page = 0; page < maxPages; page++) {
       const res = await this.request<ListEnvelope<SessionMessage>>(`/api/session/${sessionID}/message`, {
         ...rest,
-        query: cursor ? { cursor, ...rest.query } : { order: "asc", limit, ...rest.query },
+        // The cursor carries the direction but not the size: a page asked for by
+        // cursor alone comes back at the server's default fifty, whatever the
+        // first page was asked for.
+        query: cursor ? { cursor, limit, ...rest.query } : { order: "asc", limit, ...rest.query },
       })
       const items = res?.data ?? []
       messages.push(...items)
