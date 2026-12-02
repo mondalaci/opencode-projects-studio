@@ -1,5 +1,6 @@
 /**
- * Workspace file listing and reading, for quick open (Ctrl+P).
+ * Workspace file listing and reading, for quick open (Ctrl+P) and for the files
+ * a reply links to.
  *
  * Inside a git repository the list comes from `git ls-files`, so it is both fast
  * and already filtered by the repository's ignore rules. Everywhere else a
@@ -123,16 +124,32 @@ async function list(dir) {
   return { ok: true, root, files, truncated, isRepo: repo.isRepo }
 }
 
-/** Read one file for the read-only viewer. */
-async function read(dir, relative) {
-  if (typeof dir !== "string" || typeof relative !== "string" || !relative || path.isAbsolute(relative)) {
+/**
+ * Read one file for the read-only viewer.
+ *
+ * A project-relative path is scoped to the project — resolved from its git root,
+ * and refused when it climbs out — because that is what the file search means.
+ * An absolute path, or one anchored at home with `~`, is read as it is named:
+ * a reply links the plan it wrote to the artifacts tree, and that file is
+ * outside every project by design. The scoping keeps a relative request honest;
+ * it is not there to hide the rest of the machine from a link the reader chose
+ * to click.
+ */
+async function read(dir, target) {
+  if (typeof dir !== "string" || typeof target !== "string" || !target) {
     return { ok: false, error: "Invalid path" }
   }
-  const repo = await repoInfo(dir)
-  const root = repo.isRepo ? repo.root : dir
-  const full = path.resolve(root, relative)
-  const prefix = root.endsWith(path.sep) ? root : root + path.sep
-  if (full !== root && !full.startsWith(prefix)) return { ok: false, error: "Path is outside the project" }
+
+  let full
+  if (path.isAbsolute(target) || target.startsWith("~")) {
+    full = path.resolve(expandHome(target))
+  } else {
+    const repo = await repoInfo(dir)
+    const root = repo.isRepo ? repo.root : dir
+    full = path.resolve(root, target)
+    const prefix = root.endsWith(path.sep) ? root : root + path.sep
+    if (full !== root && !full.startsWith(prefix)) return { ok: false, error: "Path is outside the project" }
+  }
 
   let stat
   try {

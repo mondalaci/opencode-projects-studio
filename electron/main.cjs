@@ -282,7 +282,8 @@ function registerIpc() {
   ipcMain.handle("git:stage", (_event, payload) => git.stage(payload?.dir, payload?.path))
   ipcMain.handle("git:unstage", (_event, payload) => git.unstage(payload?.dir, payload?.path))
 
-  // Workspace files, for the file quick-open.
+  // Workspace files, for the file quick-open — and for a file a reply links to,
+  // which may sit outside the project.
   ipcMain.handle("files:list", (_event, dir) => files.list(dir))
   ipcMain.handle("files:read", (_event, payload) => files.read(payload?.dir, payload?.path))
   // An image a reply points at by absolute path, for the thread to show.

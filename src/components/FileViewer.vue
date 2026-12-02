@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { FileDiff, RefreshCw } from "lucide-vue-next"
 import EditorHeader from "./EditorHeader.vue"
+import Markdown from "./Markdown.vue"
 import Spinner from "./Spinner.vue"
 import { useFileViewer } from "@/stores/fileViewer"
 import { useGit, type GitRow } from "@/stores/git"
@@ -10,9 +11,14 @@ import { highlightLines, languageForPath } from "@/utils/highlight"
 /**
  * Read-only file view.
  *
- * Opened from the file search (Ctrl+P) for files that have nothing to diff. It
- * is a glance, not an editor: long files are cut off rather than paged in, and
- * the line count is capped so a big file cannot lock up the renderer.
+ * Opened from a link in a conversation — an artifact a reply wrote, a path in
+ * the project — and from the file search (Ctrl+P) for files that have nothing to
+ * diff. It is a glance, not an editor: long files are cut off rather than paged
+ * in, and the line count is capped so a big file cannot lock up the renderer.
+ *
+ * A markdown file is drawn as the document it is rather than as its source: a
+ * plan linked from a reply is meant to be read, and its headings, lists and
+ * links are the shape of it. Every other file keeps the numbered-line grid.
  */
 const viewer = useFileViewer()
 const git = useGit()
@@ -24,6 +30,9 @@ const MAX_RENDERED_LINES = 4000
 const text = computed(() => view.value?.text ?? "")
 const allLines = computed(() => (text.value ? text.value.split("\n") : []))
 const shownLines = computed(() => allLines.value.slice(0, MAX_RENDERED_LINES))
+
+/** A markdown file, whose text is drawn as a document instead of as source. */
+const isDocument = computed(() => /\.(md|markdown)$/i.test(view.value?.path ?? ""))
 
 /**
  * Highlighted HTML per line, or null when the language is unknown or the file is
@@ -104,6 +113,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
     <div v-else-if="view.error" class="state error">{{ view.error }}</div>
     <div v-else-if="view.binary" class="state">Binary file — nothing to show.</div>
 
+    <div v-else-if="isDocument" class="body doc">
+      <p v-if="view.truncated" class="notice">Showing the beginning of this file.</p>
+      <Markdown :text="text" />
+    </div>
+
     <div v-else class="body">
       <p v-if="view.truncated" class="notice">Showing the beginning of this file.</p>
       <table class="grid">
@@ -163,6 +177,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
   margin: 0 14px 10px;
   font-size: 12px;
   color: var(--text-muted);
+}
+.doc {
+  padding: 24px 40px 48px;
+}
+.doc > .markdown {
+  max-width: 780px;
+  margin: 0 auto;
 }
 table.grid {
   border-collapse: collapse;

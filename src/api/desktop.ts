@@ -144,9 +144,14 @@ export interface DesktopAttentionApi {
   onFocusSession(listener: (sessionID: string) => void): () => void
 }
 
-/** Workspace files, for the incremental file search. */
+/** Workspace files, for quick open and for the files a reply links to. */
 export interface DesktopFilesApi {
   list(directory: string): Promise<FileListResult>
+  /**
+   * Read a file for the read-only view. `path` is project-relative, or absolute
+   * (or `~`-anchored) when it names a file outside the project, as an artifact
+   * link in a reply does.
+   */
   read(request: { dir: string; path: string }): Promise<FileReadResult>
   /** An image a reply points at by absolute path, as a data URL. */
   image(absolute: string): Promise<FileImageResult>

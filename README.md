@@ -256,6 +256,8 @@ electron/
                      native folder picker
   preload.cjs        contextBridge surface exposed as window.opencodeDesktop
   git.cjs            Git plumbing: repo detection, status, diff, stage/unstage
+  files.cjs          Workspace file listing for quick open, and reading the file a
+                     reply links to (which may sit outside the project)
   opencode-db.cjs    Project deletion, straight in opencode's own SQLite database
   runtime-config.cjs Read/write of opencode-projects-studio.json (hideProjects)
   static-server.cjs  Loopback static server for the production build, which
@@ -297,7 +299,7 @@ src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
     ConfirmDialog.vue     Modal confirmation before a project or conversation is deleted
     SourceControl.vue     Right-hand source-control panel (flat, full paths)
     DiffViewer.vue        Split/unified diff view
-    FileViewer.vue        Read-only file view
+    FileViewer.vue        Read-only file view (markdown drawn as a document)
     FilterBar.vue         The in-place source-control filter (Ctrl+P)
     FindBar.vue           Browser-style find bar over the open conversation (Ctrl+F)
     WindowControls.vue    Minimize / maximize / close for the frameless window
@@ -572,6 +574,14 @@ carried on from the answer, so the steps on both sides of it fold together.
 The choice is application-wide rather than per conversation: it is how the reader
 likes to read, which does not change with the project.
 
+A link in a conversation that names a file on this machine — the plan a reply
+wrote to the artifacts tree, a path in the project — opens it in the studio
+rather than in the browser. The file takes the centre pane, read-only, and `Esc`
+or the arrow in its header brings the conversation back. A markdown file is
+drawn as the document it is, headings and links included, and a link inside it
+opens the next file the same way. Only a link that leaves this machine — an
+`http(s)` URL, a mail link — still goes to the OS browser.
+
 ## Keyboard shortcuts
 
 Hold `Alt` or `Ctrl` to reveal the key badges on the controls they trigger. The
@@ -749,10 +759,14 @@ not persist for that run.
   the conversation after it is answered or dismissed — drawn from the finished tool
   call, with the picked options marked — so the record of what was asked and decided
   outlives the pending form; one nobody answered says so.
-- Links in a conversation (and anywhere else in the app) always open in the OS
-  browser, never inside the window: a left click, a middle click and a
-  `target="_blank"` all end up at `shell.openExternal`. A same-origin navigation
-  is let through, because a reload arrives as one.
+- Links in a conversation (and anywhere else in the app) open where they point.
+  An `http(s)` URL always opens in the OS browser, never inside the window: a
+  left click, a middle click and a `target="_blank"` all end up at
+  `shell.openExternal`. A path to a file on this machine — absolute, anchored at
+  `~`, `file:` or relative to the open project — opens in the studio's read-only
+  file view instead, since the app is served over loopback HTTP and a path on
+  that origin is not a page. A same-origin navigation is let through, because a
+  reload arrives as one.
 - If `ELECTRON_RUN_AS_NODE` is set in the environment, Electron behaves as plain
   Node; `npm run app:dev` clears it for the child process, and the main process
   exits with an explanatory message if it is still set.

@@ -4,6 +4,8 @@ import { computed, createApp, onBeforeUnmount, onMounted, ref, watch, type App a
 import { marked, type TokenizerAndRendererExtension } from "marked"
 import DOMPurify from "dompurify"
 import { openImage } from "@/stores/lightbox"
+import { useFileViewer } from "@/stores/fileViewer"
+import { useServer } from "@/stores/server"
 import { desktopBridge } from "@/api/desktop"
 import hljs from "highlight.js/lib/common"
 import { MESSAGE_ID_HEADER, SESSION_ID, codeSpanLink, messageIdLink, sessionLink } from "@/utils/linkify"
@@ -26,6 +28,60 @@ function onImageClick(event: MouseEvent) {
   openImage(image.currentSrc || image.src, image.alt)
 }
 const root = ref<HTMLElement | null>(null)
+
+const fileViewer = useFileViewer()
+const server = useServer()
+
+/**
+ * The file a link names on this machine, or null when the browser is to handle it.
+ *
+ * The app is served over loopback HTTP, so an absolute path — what a reply
+ * writes when it links the plan it left in the artifacts tree — is a path on the
+ * app's own origin. Left to the browser, the click asked the static server for
+ * that path, the server answered with the app shell, and the studio reopened on
+ * its first conversation. Such a path names a file here, not a page, so it is
+ * opened in the file view; a relative link is a file in the open project too,
+ * since nothing in the app's own tree is addressed by one.
+ *
+ * `file://` is the other shape a local path is written in. Every other scheme —
+ * and a protocol-relative URL — belongs to the network and is left alone, as is
+ * a bare `#fragment`, which has nowhere to go in a message.
+ */
+function localFile(href: string): string | null {
+  // A fragment or query belongs to the destination, not to the file's name.
+  const link = href.trim().split(/[?#]/)[0]
+  if (!link) return null
+  if (/^file:/i.test(link)) {
+    try {
+      return decodePath(new URL(link).pathname)
+    } catch {
+      return null
+    }
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(link) || link.startsWith("//")) return null
+  return decodePath(link)
+}
+
+/**
+ * A click inside the rendered markdown: an image enlarges, a linked local file
+ * opens in the read-only file view, and everything else — a URL, a mail link —
+ * keeps the browser's own click, so the main process can hand it to the OS
+ * browser as it always has.
+ */
+function onClick(event: MouseEvent) {
+  const target = event.target as HTMLElement | null
+  if (!target) return
+  if (target.tagName === "IMG") {
+    onImageClick(event)
+    return
+  }
+  const anchor = target.closest("a")
+  if (!anchor) return
+  const path = localFile(anchor.getAttribute("href") ?? "")
+  if (!path) return
+  event.preventDefault()
+  void fileViewer.open(server.directory.value, path)
+}
 
 marked.setOptions({ gfm: true, breaks: true })
 
@@ -377,6 +433,21 @@ function resolveLocalImages() {
   }
 }
 
+/**
+ * Tell a file link from a web one on hover.
+ *
+ * A path does not look like something that opens inside the app rather than in
+ * the browser, so the local ones say so. The title is only a hint: the click is
+ * what decides, and it re-reads the href rather than trusting this.
+ */
+function decorateLinks() {
+  if (!root.value) return
+  for (const anchor of root.value.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+    if (!localFile(anchor.getAttribute("href") ?? "")) continue
+    anchor.title ||= "Open in the studio"
+  }
+}
+
 /* ---------------------------------- Mermaid --------------------------------- */
 
 let mermaidPromise: Promise<typeof import("mermaid").default> | null = null
@@ -482,6 +553,7 @@ function renderAll() {
   highlight()
   decorateCode()
   decorateTables()
+  decorateLinks()
   resolveLocalImages()
   void renderMermaid()
   renderPronunciation()
@@ -502,5 +574,5 @@ watch([html, () => props.streaming], ([, streaming], [, prevStreaming]) => {
 </script>
 
 <template>
-  <div ref="root" class="markdown" v-html="html" @click="onImageClick" @copy="trimCodeSelection" @mouseup="trimCodeSelection"></div>
+  <div ref="root" class="markdown" v-html="html" @click="onClick" @copy="trimCodeSelection" @mouseup="trimCodeSelection"></div>
 </template>
