@@ -15,8 +15,14 @@ import { useHiddenProjects } from "./hiddenProjects"
 /** How many conversations the list holds. Older ones stay reachable through search. */
 export const RECENT_LIMIT = 50
 
-/** Turn endings, after which a conversation has had activity worth moving up for. */
+/**
+ * Turn boundaries, from which a conversation has had activity worth moving up
+ * for. A turn is announced when it starts as well as when it ends, and a prompt
+ * that is still running is the freshest thing in the list, not something to move
+ * only once it is over.
+ */
 const ACTIVITY_EVENTS = new Set([
+  "session.execution.started",
   "session.idle",
   "session.execution.succeeded",
   "session.execution.failed",
@@ -49,6 +55,73 @@ function listed(list: SessionInfo[]): SessionInfo[] {
 }
 
 const loading = ref(false)
+
+/**
+ * Conversations whose record is being read, so a burst of events for one
+ * conversation that is not listed yet costs one request.
+ */
+const resolving = new Set<string>()
+
+/**
+ * Which connection filled the list, so a lookup that finishes after a disconnect
+ * cannot put a row into a list that has since been cleared.
+ */
+let generation = 0
+
+/**
+ * Give a listed conversation the moment its event arrived, which carries it to
+ * the top.
+ *
+ * Returns false when the conversation has no row, which is how the caller learns
+ * that the list has to be widened to hold it.
+ */
+function stamp(sessionID: string, at: number): boolean {
+  if (!chats.value.some((item) => item.id === sessionID)) return false
+  chats.value = listed(
+    chats.value.map((item) =>
+      item.id === sessionID ? { ...item, time: { ...item.time, updated: at } } : item,
+    ),
+  )
+  return true
+}
+
+/**
+ * Put a conversation the list does not hold at its top by reading its record.
+ *
+ * A reply to a conversation older than the window is the case this exists for:
+ * the list holds the newest `RECENT_LIMIT`, so a conversation that aged out has
+ * no row to move, and its stored stamp cannot place it — it predates every row
+ * already listed. The event is what says it is active now, so the row it earns
+ * carries the event's arrival rather than the record's own age.
+ */
+async function promote(
+  client: ServerClient,
+  sessionID: string,
+  directory: string | undefined,
+  at: number,
+): Promise<void> {
+  if (resolving.has(sessionID)) return
+  resolving.add(sessionID)
+  const epoch = generation
+  try {
+    const session = await client
+      .getSession(sessionID, directory ? { directory } : {})
+      .catch(() => null)
+    // A disconnect (or another connection) cleared the list while the record was
+    // in flight, so what came back belongs to a list that no longer exists.
+    if (epoch !== generation || !session?.id || session.parentID) return
+    // Another event already brought it in; that arrival is the fresher claim.
+    if (chats.value.some((item) => item.id === sessionID)) return
+    const home = sessionDirectory(session)
+    if (!home || isRootDirectory(home)) return
+    chats.value = listed([
+      { ...session, time: { ...session.time, updated: at } },
+      ...chats.value,
+    ]).slice(0, RECENT_LIMIT)
+  } finally {
+    resolving.delete(sessionID)
+  }
+}
 
 export function useRecentChats() {
   const hidden = useHiddenProjects()
@@ -117,11 +190,21 @@ export function useRecentChats() {
    * Fold a live event into the list.
    *
    * A new conversation is by definition the newest, a rename only changes a
-   * label, and a finished turn is activity — which is what moves a conversation
+   * label, and a turn boundary is activity — which is what moves a conversation
    * back to the top while the reader is looking at the list, exactly as it would
    * read on the next load.
+   *
+   * `client` is what lets a conversation that has aged out of the window come
+   * back: the move needs a row, and only a read of the record can supply one. A
+   * conversation staying put when this client has no connection is the honest
+   * outcome — there is nothing to read it from.
    */
-  function applyEvent(type: string, data: Record<string, unknown> | undefined, directory?: string) {
+  function applyEvent(
+    type: string,
+    data: Record<string, unknown> | undefined,
+    directory?: string,
+    client?: ServerClient | null,
+  ) {
     if (!data) return
     const id = data.sessionID as string | undefined
     if (!id) return
@@ -179,17 +262,16 @@ export function useRecentChats() {
       return
     }
 
-    if (ACTIVITY_EVENTS.has(type) && chats.value.some((item) => item.id === id)) {
-      const now = Date.now()
-      chats.value = listed(
-        chats.value.map((item) =>
-          item.id === id ? { ...item, time: { ...item.time, updated: now } } : item,
-        ),
-      )
+    if (ACTIVITY_EVENTS.has(type)) {
+      const at = Date.now()
+      // A listed conversation travels at once. One that had aged out has no row
+      // to travel, so it is read and inserted where the event says it belongs.
+      if (!stamp(id, at) && client) void promote(client, id, dir, at)
     }
   }
 
   function reset() {
+    generation += 1
     chats.value = []
     loading.value = false
   }

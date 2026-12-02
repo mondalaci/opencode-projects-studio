@@ -369,7 +369,7 @@ export function useSessionState() {
     // This store follows the stream independently of `live`, so the all-projects
     // chat list hears about a change once from either subscriber — the merges are
     // idempotent.
-    recentChats.applyEvent(type, data, directory)
+    recentChats.applyEvent(type, data, directory, activeClient)
   }
 
   /**

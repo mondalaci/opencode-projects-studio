@@ -20,9 +20,12 @@ reorganises it around projects instead of conversations:
   relative time staying readable while the pointer is on the row (the actions
   button steps in beside it rather than over it); it is one bounded request from
   the start, not a pass over each project's history. A conversation that becomes
-  fresher while the list is on screen — a finished turn, an answered block — moves
-  to the top with its neighbours: the rows travel to their new places instead of
-  snapping, so the reorder is something the eye can follow.
+  fresher while the list is on screen — a turn starting or ending, an answered
+  block — moves to the top with its neighbours: the rows travel to their new
+  places instead of snapping, so the reorder is something the eye can follow.
+  That holds for one older than the newest 50 the list holds, too: replying to it
+  reads its record and puts it back at the top, where an aged-out row has no
+  place to move from.
   The bottom half lists only the open project's own conversations (the newest 50),
   under that project's name, below a hairline border that separates the two
   halves. Its header names the project in the same uppercase tracked accent

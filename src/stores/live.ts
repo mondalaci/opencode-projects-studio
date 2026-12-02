@@ -134,7 +134,7 @@ function apply(event: ServerEvent) {
   const moved = event.type === "session.moved" ? movedSession(event) : null
   sessions.applyEvent(event.type, data)
   projects.applyEvent(event.type, data, event.location?.directory)
-  recentChats.applyEvent(event.type, data, event.location?.directory)
+  recentChats.applyEvent(event.type, data, event.location?.directory, activeClient)
   chat.applyEvent(event.type, data)
   if (moved) afterSessionMoved(moved)
 

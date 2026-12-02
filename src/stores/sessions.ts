@@ -4,6 +4,19 @@ import type { ModelRef, SessionInfo } from "@/api/types"
 
 const DEFAULT_LIMIT = 50
 
+/**
+ * Turn boundaries, from which the conversation has had activity worth leading its
+ * project's list with. A turn announces both ends, and one still running is the
+ * freshest row, not something to move only once it is over.
+ */
+const ACTIVITY_EVENTS = new Set([
+  "session.execution.started",
+  "session.idle",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+])
+
 const sessions = ref<SessionInfo[]>([])
 const currentID = ref<string | null>(null)
 const loading = ref(false)
@@ -130,6 +143,17 @@ export function useSessions() {
       if (id) {
         sessions.value = sessions.value.filter((item) => item.id !== id)
         if (currentID.value === id) currentID.value = null
+      }
+    } else if (ACTIVITY_EVENTS.has(type)) {
+      // A turn boundary is activity now, so the conversation leads its project's
+      // list instead of keeping the stamp its loaded record was read with.
+      const id = data.sessionID as string | undefined
+      const index = id ? sessions.value.findIndex((item) => item.id === id) : -1
+      if (id && index !== -1) {
+        const now = Date.now()
+        const next = sessions.value.slice()
+        next[index] = { ...next[index], time: { ...next[index].time, updated: now } }
+        sessions.value = next
       }
     }
   }
