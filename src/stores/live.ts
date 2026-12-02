@@ -44,6 +44,15 @@ const ELECT_GRACE_MS = 400
 const STREAM_QUIET_MS = 15_000
 const LIVENESS_MS = 5_000
 
+/**
+ * How often an idle view asks the server whether a turn is running anyway.
+ *
+ * Slow on purpose: the stream announces every turn in the normal case, so this
+ * only ever repairs a start frame lost in a reconnect. One request per interval,
+ * and only while no turn is believed to be running.
+ */
+const ADOPT_MS = 10_000
+
 const supported = typeof BroadcastChannel !== "undefined"
 const tabID = Math.random().toString(36).slice(2)
 const seen = new Set<string>()
@@ -90,6 +99,8 @@ let quietTicks = 0
  * outlives the work — for as long as the other session keeps talking.
  */
 let openEventAt = 0
+/** When the idle view last asked the server whether a turn is running anyway. */
+let adoptCheckAt = 0
 
 function sleep(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
@@ -236,17 +247,33 @@ function scheduleCostRefresh() {
  * and ends the turn if it finished while nobody was listening — and if the
  * stream is still silent on the next pass, replace it, because every later turn
  * would be missed the same way.
+ *
+ * The mirror image is a turn that started while nobody was listening: the view
+ * sits idle and no event is coming to say otherwise. That one is asked about on
+ * its own slow clock, a single request per interval.
  */
 function checkLiveness() {
+  const client = activeClient
+  if (!client) return
+  const now = Date.now()
+  // Nothing running here, so there is no silence to interpret — but the server
+  // may still have a turn for this conversation that this view never saw start.
+  if (!chat.isBusy.value) {
+    quietTicks = 0
+    if (now - adoptCheckAt >= ADOPT_MS) {
+      adoptCheckAt = now
+      void chat.adopt(client)
+    }
+    return
+  }
   // A turn parked on a question or a permission prompt is silent by design:
   // nothing streams while the reader decides, and the run can wait there for as
   // long as they take. Reading that silence as a dead stream reopened it every
   // few seconds, and every reopen re-read the conversation underneath them.
-  if (!activeClient || !chat.isBusy.value || chat.awaitingUser.value) {
+  if (chat.awaitingUser.value) {
     quietTicks = 0
     return
   }
-  const now = Date.now()
   if (now - openEventAt < STREAM_QUIET_MS) {
     quietTicks = 0
     return
@@ -256,7 +283,7 @@ function checkLiveness() {
   // turn that is thinking for minutes is asked about once per quiet stretch, not
   // once per check.
   openEventAt = now
-  void chat.reconcile(activeClient)
+  void chat.reconcile(client)
   if (quietTicks >= 2) {
     quietTicks = 0
     // Silence from one conversation is not a broken connection — a turn can wait
@@ -447,6 +474,7 @@ function stop() {
   }
   quietTicks = 0
   openEventAt = 0
+  adoptCheckAt = 0
   closeStream()
   role = "idle"
   lastPingAt = 0

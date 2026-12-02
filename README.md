@@ -527,6 +527,16 @@ payload), which updates the project's newest conversation and both sidebar lists
 in place. Without it a fresh conversation sat as "Untitled" until its row was
 opened, which is what refetched the session.
 
+The conversation's own "working" state is repaired the same way, in both
+directions. A turn whose end frame was lost stays busy until a re-read of
+`GET /api/session/active` (while the stream is quiet) says it finished; a turn
+that *started* while the stream had a gap would otherwise never be reported at
+all, so an idle view asks that same endpoint on a slow clock, and the first step,
+reply or call the turn writes is taken as proof it is running. That is why the
+panel can show a progress bar over a conversation the studio is showing as idle
+for a few seconds — the panel polls, the studio listens — and why it catches up
+on its own rather than staying blank until the conversation is reopened.
+
 ## Reading a conversation
 
 The conversation's header carries the switch between the two ways of reading it.

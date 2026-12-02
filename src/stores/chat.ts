@@ -44,8 +44,35 @@ const REASONING_ONLY_PROMPT =
 /** Messages already asked to restate themselves, so a turn is retried once. */
 const autoContinued = new Set<string>()
 
+/**
+ * Events a running turn emits as it works.
+ *
+ * Only a turn in flight writes a step, a reply or a call, so one of these
+ * arriving on a view that thinks it is idle means the turn's start was never
+ * seen (see `applyEvent`).
+ */
+const TURN_CONTENT_EVENTS = new Set([
+  "session.step.started",
+  "session.text.started",
+  "session.reasoning.started",
+  "session.tool.input.started",
+  "session.tool.called",
+])
+
 const messages = ref<SessionMessage[]>([])
 const status = ref<ChatStatus>({ type: "idle" })
+
+/**
+ * How many turns this view has watched end.
+ *
+ * A read of `/api/session/active` answers what was true when the server took
+ * the request, not when the answer lands. If the turn ends in between, the
+ * stream's terminal event arrives first, and a read that trusts its stale
+ * "running" would put the spinner back on a conversation that has already
+ * settled — with no further event coming to take it down. A read therefore only
+ * adopts a turn when nothing ended while it was asking.
+ */
+let endedTurns = 0
 
 /**
  * The id of the newest message when the running turn began.
@@ -348,6 +375,7 @@ export function useChat() {
   async function reconcile(client: ServerClient, directory?: string) {
     const sessionID = currentSessionID.value
     if (!sessionID) return
+    const endedBefore = endedTurns
     try {
       const [list, formList, session, active] = await Promise.all([
         client.recentMessages(sessionID, { directory }),
@@ -363,19 +391,54 @@ export function useChat() {
       streamIndex.clear()
       clearFailedIdleBanner()
       forms.value = formList
-      // Only ever *ends* a turn here. Starting one is announced by
-      // `session.execution.started`, and this runs on a debounce, so treating
-      // "running" as busy would flap against the terminal events.
-      //
       // The stream reports changes only, so a turn whose terminal event was lost
-      // — a gap in the SSE connection, a dropped frame — would stay "running"
-      // forever. The server is authoritative, so end the turn here.
-      if (!isRunning(active, session, sessionID, list[list.length - 1])) {
+      // — a gap in the SSE connection, a dropped frame — would stay busy for as
+      // long as the view is open. The server is authoritative, so settle it here.
+      //
+      // The other way round is a turn *starting* unseen, which is what a gap at
+      // `session.execution.started` leaves behind: the server works on the
+      // conversation while the view shows nothing running. Adopting it is the
+      // same reading of the server, safe against the terminal event that raced
+      // the request (see `endedTurns`) and against a stale answer: a view that is
+      // busy because of this is re-read by the liveness check, which cannot
+      // leave it spinning.
+      if (isRunning(active, session, sessionID, list[list.length - 1])) {
+        // Only the server's live list may start a turn: the session record's
+        // idle stamp is sticky, so the fallback could revive one that ended long
+        // ago.
+        if (active && status.value.type === "idle" && endedTurns === endedBefore) adoptTurn()
+      } else {
         completeTurn(session?.outcome ?? "succeeded")
       }
     } catch {
       /* leave the streamed state in place */
     }
+  }
+
+  /**
+   * Adopt a turn the stream never announced.
+   *
+   * `open` asks the server what is running before it shows the conversation, and
+   * the stream announces every turn that starts while the view is open — so the
+   * only state left unreported is a start frame lost in a reconnect. Asking is a
+   * single cheap request, and it is asked on a slow clock while the view sits
+   * idle: the stream, not this, is what reports a turn in the normal case.
+   */
+  async function adopt(client: ServerClient) {
+    const sessionID = currentSessionID.value
+    if (!sessionID || status.value.type !== "idle" || loading.value || sending.value) return
+    const endedBefore = endedTurns
+    let active: Record<string, { type: string }>
+    try {
+      active = await client.activeSessions()
+    } catch {
+      return
+    }
+    // The answer is as old as the request, and the reader may have moved on or
+    // the turn may have ended while it was in flight.
+    if (currentSessionID.value !== sessionID) return
+    if (status.value.type !== "idle" || endedTurns !== endedBefore) return
+    if (sessionID in active) adoptTurn()
   }
 
   /**
@@ -660,7 +723,20 @@ export function useChat() {
     status.value = { type: "busy" }
   }
 
+  /**
+   * Show a turn this view did not watch start.
+   *
+   * Where an adopted turn began is not something this view witnessed, so the
+   * mark is dropped and the thread reads the running reply off the message
+   * itself — the same way it does for a conversation opened mid-turn.
+   */
+  function adoptTurn() {
+    turnAnchor.value = null
+    status.value = { type: "busy" }
+  }
+
   function completeTurn(outcome: "succeeded" | "failed" | "interrupted") {
+    endedTurns++
     status.value = { type: "idle" }
     settleUnfinishedTools(outcome)
   }
@@ -726,6 +802,16 @@ export function useChat() {
     if (!data) return
     const sessionID = data.sessionID as string | undefined
     const isCurrent = !sessionID || sessionID === currentSessionID.value
+
+    // Only a running turn writes. So a view that thinks it is idle while one of
+    // these arrives has lost the turn's `session.execution.started` — a frame
+    // dropped in a reconnect — and the first thing the turn writes is the proof
+    // it is running. Adopt it rather than show a live reply with nothing saying
+    // it is live. A step or a call is the earliest such proof; the deltas that
+    // follow add nothing to the state.
+    if (isCurrent && status.value.type === "idle" && TURN_CONTENT_EVENTS.has(type)) {
+      adoptTurn()
+    }
 
     switch (type) {
       case "session.execution.started":
@@ -1020,6 +1106,7 @@ export function useChat() {
     contentBelow,
     open,
     reconcile,
+    adopt,
     send,
     continueReasoningOnly,
     runCommand,
