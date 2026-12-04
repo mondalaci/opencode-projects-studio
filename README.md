@@ -104,10 +104,11 @@ reorganises it around projects instead of conversations:
   (`{directory, text, files:[{mime, name, dataUrl, mention}], background?}`) also
   carries pictures, each anchored into the text by its mention, so a launcher
   can hand over a prompt with images between its words. `background: true` (or
-  `?background=1`) delivers the same prompt without raising the window, which is
-  what x11launch's Ctrl+Enter uses. x11launch's Enter is the caller this exists
-  for; the reply `202` means the request was taken, not that the turn has
-  finished.
+  `?background=1`) delivers the same prompt without raising the window or moving
+  the studio: the new conversation starts and turns up in the sidebar, while the
+  project and conversation on screen stay put. That is what x11launch's
+  Ctrl+Enter uses; its Enter takes the screen. The reply `202` means the request
+  was taken, not that the turn has finished.
 - **Jumping to a conversation** — the Cinnamon panel's agent tiles open their
   conversation here: a `GET /focus?session=<id>` to the same endpoint raises the
   window and opens that conversation, the path a notification click takes. When

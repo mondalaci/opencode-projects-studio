@@ -1,6 +1,7 @@
 import { computed, ref } from "vue"
 import type { ServerClient } from "@/api/client"
 import type { ModelRef, SessionInfo } from "@/api/types"
+import { useServer } from "./server"
 
 const DEFAULT_LIMIT = 50
 
@@ -33,6 +34,7 @@ function upsert(session: SessionInfo) {
 }
 
 export function useSessions() {
+  const server = useServer()
   const current = computed(() => sessions.value.find((item) => item.id === currentID.value) ?? null)
 
   const sorted = computed(() =>
@@ -107,6 +109,11 @@ export function useSessions() {
       if (existing) {
         if (title && title !== existing.title) upsert({ ...existing, title })
       } else if (type !== "session.renamed" && data.parentID === undefined) {
+        // This list is the open project's conversations, and the stream is
+        // server-wide: a conversation started in another project (a handoff in
+        // the background, the TUI) is not a row here. The all-projects list has
+        // its own, and the open project's list is re-read when it is opened.
+        if (directory && server.directory.value && directory !== server.directory.value) return
         // A brand-new root session: seed a minimal row; the list/get fills it in.
         sessions.value = [
           {

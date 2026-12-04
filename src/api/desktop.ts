@@ -268,8 +268,9 @@ export interface StudioHandoff {
   /** Pictures carried with the prompt, anchored into `query` by their mentions. */
   files?: StudioHandoffFile[]
   /**
-   * Deliver the prompt without raising the window, so the caller's "send
-   * without switching" leaves whatever had focus in place.
+   * Deliver the prompt without raising the window or moving the studio: the
+   * conversation is started and listed, but the project and conversation on
+   * screen stay put. "Send without switching", for the launcher's Ctrl+Enter.
    */
   background?: boolean
 }

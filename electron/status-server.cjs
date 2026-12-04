@@ -131,10 +131,11 @@ function handoffFile(raw, query) {
  * The query string is the older, text-only form. A JSON body supersedes it and
  * adds the pictures, each anchored into the text by its mention.
  *
- * `background: true` (or `?background=1`) asks for the prompt without the
- * window being raised, so a caller can hand something over while the reader
- * keeps working elsewhere. It travels to the main process, which owns the
- * window; everything else about the request is unchanged.
+ * `background: true` (or `?background=1`) asks for a prompt that does not take
+ * the screen: the window is not raised and the renderer does not move the studio
+ * off the conversation it is showing, so a caller can hand something over while
+ * the reader keeps working. The flag travels with the request; everything else
+ * about it is unchanged.
  */
 function readHandoff(url, body) {
   let directory = url.searchParams.get("directory")?.trim()

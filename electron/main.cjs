@@ -94,8 +94,9 @@ function broadcastStatus(picture) {
  *
  * A `background` handoff is the exception — the launcher's "send without
  * switching" — and is delivered where it is, leaving the focused window alone.
- * The renderer still starts the conversation immediately; it is simply waiting
- * when the studio is next looked at.
+ * The renderer starts the conversation without moving the studio off what it is
+ * showing, so nothing on screen changes: the new chat is simply waiting in the
+ * sidebar.
  */
 function handOff(request) {
   const [window] = BrowserWindow.getAllWindows()

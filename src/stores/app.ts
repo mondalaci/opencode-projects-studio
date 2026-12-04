@@ -277,6 +277,17 @@ export function useApp() {
     await sessionState.reconcileProject(directory)
   }
 
+  /** The pictures a handoff carries, as the composer's own file parts. */
+  function handoffFiles(request: StudioHandoff): FilePartInput[] {
+    return (request.files ?? []).map((file) => ({
+      type: "file" as const,
+      mime: file.mime,
+      url: file.dataUrl,
+      filename: file.name,
+      mention: file.mention,
+    }))
+  }
+
   /**
    * Open a conversation handed in from outside the window — x11launch's Enter,
    * arriving through the loopback endpoint.
@@ -285,10 +296,15 @@ export function useApp() {
    * so the prompt lands where the caller said. A new conversation is created for
    * it even when the same project is already open: the request is "start this",
    * not "add it to the one I was reading".
+   *
+   * Only this path takes the screen. A `background` request — the launcher's
+   * Ctrl+Enter — starts the same conversation but leaves the studio where it is;
+   * see `startHandoffInBackground`.
    */
   async function openHandoff(request: StudioHandoff): Promise<boolean> {
     const client = connection.client.value
     if (!client) return false
+    if (request.background) return startHandoffInBackground(client, request)
     // A project whose folder is gone is refused — and explained — by the switch.
     if (!(await switchProject(request.directory))) return false
     const session = await newChat()
@@ -297,14 +313,78 @@ export function useApp() {
       return false
     }
     const text = request.query
-    const files = (request.files ?? []).map((file) => ({
-      type: "file" as const,
-      mime: file.mime,
-      url: file.dataUrl,
-      filename: file.name,
-      mention: file.mention,
-    }))
+    const files = handoffFiles(request)
     if (text || files.length) await sendMessage(text, files)
+    return true
+  }
+
+  /**
+   * Start a handed-off conversation without moving the studio off what it shows.
+   *
+   * This is the launcher's Ctrl+Enter: "start this, do not switch". The
+   * conversation is created in the project the request names and the prompt is
+   * sent on it, but the open project, the conversation on screen and the
+   * composer all stay as they were. The new chat turns up in the sidebar, and
+   * the attention policy reports its result like any other conversation's.
+   *
+   * The shortcut decides this, not whether the window happens to hold the focus:
+   * a jump when the studio is behind another app is just as unwelcome, only
+   * harder to see.
+   */
+  async function startHandoffInBackground(
+    client: NonNullable<typeof connection.client.value>,
+    request: StudioHandoff,
+  ): Promise<boolean> {
+    const directory = request.directory
+    // An archived project's folder is gone, so there is nowhere to run it.
+    if (projects.isArchived(directory)) {
+      showNotice(`${directory} is archived — its folder no longer exists, so the handed-off prompt was dropped.`)
+      return false
+    }
+    if (await server.locationMissing(client, directory)) {
+      projects.markMissing(directory)
+      showNotice(`${directory} no longer exists — its past conversations stay listed, but nothing new can run there.`)
+      return false
+    }
+    projects.clearMissing(directory)
+
+    let session: SessionInfo | null
+    try {
+      session = await client.createSession(
+        { agent: server.agent, model: server.defaultModel.value ?? undefined, location: { directory } },
+        { directory },
+      )
+    } catch (cause) {
+      showNotice(`A new conversation could not be started in ${directory}: ${cause instanceof Error ? cause.message : String(cause)}`)
+      return false
+    }
+    if (!session) {
+      showNotice(`A new conversation could not be started in ${directory}, so the handed-off prompt was dropped.`)
+      return false
+    }
+
+    // The all-projects list also takes the row from its `session.created` event,
+    // but the record is in hand, so it need not wait for one. The open project's
+    // conversation list is the only other place it belongs: a foreign row there
+    // would be an orphan, so that one is left to its own load.
+    recentChats.merge(session)
+    projects.setLatest(directory, session)
+    if (directory === server.directory.value) sessions.upsert(session)
+
+    const files = handoffFiles(request)
+    if (request.query || files.length) {
+      try {
+        await chat.deliver(
+          client,
+          session.id,
+          { text: request.query, files, model: server.defaultModel.value, agent: server.agent },
+          directory,
+        )
+      } catch (cause) {
+        showNotice(`The handed-off prompt could not be sent: ${cause instanceof Error ? cause.message : String(cause)}`)
+        return false
+      }
+    }
     return true
   }
 

@@ -457,22 +457,34 @@ export function useChat() {
     forms.value = forms.value.filter((form) => form.sessionID !== sessionID)
   }
 
+  /**
+   * Put a prompt on the wire without writing into the view.
+   *
+   * `send` is the composer's path and owns the conversation on screen. A
+   * handed-off conversation started in the background is not open, so nothing of
+   * it may land in this store — but the turn itself starts exactly the same way:
+   * the model and agent are set on the session (v2), then a plain prompt.
+   */
+  async function deliver(client: ServerClient, sessionID: string, input: SendInput, directory?: string) {
+    // A message answers the question that was still on screen: the card is
+    // discarded as soon as it is sent, never left behind the new message.
+    await withdrawForms(client, sessionID, directory)
+    // v2 sets the model/agent on the session, then sends a plain prompt.
+    if (input.model) await client.setModel(sessionID, input.model, { directory })
+    if (input.agent) await client.setAgent(sessionID, input.agent, { directory })
+    const body: PromptInput = {
+      text: input.text,
+      files: input.files?.map((file) => ({ uri: file.url, name: file.filename, mention: file.mention })),
+    }
+    return client.prompt(sessionID, body, { directory })
+  }
+
   async function send(client: ServerClient, sessionID: string, input: SendInput, directory?: string) {
     sending.value = true
     error.value = null
     scrollToBottomRequest.value++
     try {
-      // A message answers the question that was still on screen: the card is
-      // discarded as soon as it is sent, never left behind the new message.
-      await withdrawForms(client, sessionID, directory)
-      // v2 sets the model/agent on the session, then sends a plain prompt.
-      if (input.model) await client.setModel(sessionID, input.model, { directory })
-      if (input.agent) await client.setAgent(sessionID, input.agent, { directory })
-      const body: PromptInput = {
-        text: input.text,
-        files: input.files?.map((file) => ({ uri: file.url, name: file.filename, mention: file.mention })),
-      }
-      const sent = await client.prompt(sessionID, body, { directory })
+      const sent = await deliver(client, sessionID, input, directory)
       // Show the message immediately, under the id the server gave it, so the
       // conversation's own copy replaces it in place rather than appearing beside
       // it. The inline bytes have to travel with it: an image whose `data` is
@@ -1107,6 +1119,7 @@ export function useChat() {
     open,
     reconcile,
     adopt,
+    deliver,
     send,
     continueReasoningOnly,
     runCommand,
