@@ -4,7 +4,8 @@ import { Folder, Globe, Search, X } from "lucide-vue-next"
 import { searchContent, searchHealth, listAllSessions, listSessionsPage } from "@/api/search"
 import { sessionDirectory } from "@/api/types"
 import { useApp } from "@/stores/app"
-import { closeSearch, searchScope, toggleSearchScope } from "@/stores/search"
+import { closeSearch, searchFocusRequest, searchScope, toggleSearchScope } from "@/stores/search"
+import { openFind } from "@/stores/find"
 import { relativeTime } from "@/utils/format"
 
 const app = useApp()
@@ -222,6 +223,21 @@ onBeforeUnmount(() => {
   requestSeq++
 })
 
+// Alt+F pressed while the page is already open. The field is the first stop;
+// with it already focused the same press reaches the one control beside it, the
+// project scope. Focusing selects, the way Ctrl+F does, so the next word
+// replaces the previous one.
+watch(searchFocusRequest, () => {
+  if (document.activeElement === inputEl.value) {
+    if (directory.value) toggleSearchScope()
+    return
+  }
+  void nextTick(() => {
+    inputEl.value?.focus()
+    inputEl.value?.select()
+  })
+})
+
 const heading = computed(() => {
   const base = all.value ? "All conversations" : query.value.trim() ? "Results" : "Recent conversations"
   return all.value || scope.value === "project" ? base : `${base} · all projects`
@@ -249,8 +265,16 @@ async function open(hit: Hit) {
   // Keep the results open: the session loads in the main pane behind the
   // sidebar, and search closes only when the user explicitly closes it.
   await app.openSessionByID(hit.id)
-  // Restore focus to the field so arrow-key navigation keeps working.
   await nextTick()
+  // The query carries over into the conversation: the find bar opens on the
+  // term that led here and jumps to its first match, so the matching message is
+  // on screen instead of somewhere in a long thread.
+  const term = query.value.trim()
+  if (term) {
+    openFind(term)
+    return
+  }
+  // Otherwise restore focus to the field so arrow-key navigation keeps working.
   inputEl.value?.focus()
 }
 

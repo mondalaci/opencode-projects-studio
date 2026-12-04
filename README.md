@@ -213,7 +213,11 @@ answered ("Content search" or "Fallback · titles"). The scope chip beside the
 field chooses whether the search covers the open project only (the default,
 matching the sidebar) or every project; the choice is remembered across
 restarts. Results from other projects name their project, and opening one
-switches to it.
+switches to it. `Alt`+`F` opens the page; pressed again it focuses the field
+(selecting its text, like `Ctrl`+`F`), and pressed once more while the field
+has focus it flips the project scope. Opening a result carries the query into
+the conversation's own find bar (`Ctrl`+`F`), which lands on the first match —
+so the message that the result stood for is on screen, not buried mid-thread.
 
 The index is derived data, kept in the app's data directory
 (`~/.config/OpenCode Projects Studio/search.db` on Linux) and rebuilt when its
@@ -604,7 +608,7 @@ names its own modifier, so a letter never appears next to the wrong one.
 | `Alt`+`S` | Focus the all-projects chat list (arrow keys + `Enter`) |
 | `Alt`+`L` | Fold the open project's conversation list away and back |
 | `Alt`+`N` | New conversation |
-| `Alt`+`F` | Search conversations |
+| `Alt`+`F` | Search conversations; again to focus the field, and once the field has focus, to toggle the project scope |
 | `Alt`+`M` / `Alt`+`E` | Model / effort |
 | `Alt`+`C` | Focus the composer |
 | `Alt`+`X` | Stop the current turn |
@@ -620,8 +624,10 @@ the source-control filter — which is what the app's own shortcuts require.
 `Ctrl`+`F` opens a find bar over the open conversation and highlights every match
 in it, painting the active one in the solid accent colour. `Enter` and `Shift`+`Enter`
 walk forward and back — the thread scrolls smoothly to centre each one — and `Esc`
-closes the bar. Unlike `Alt`+`F`, which searches across conversations, this searches
-only the conversation on screen — the same way a browser's find works on a page.
+closes the bar. Picking a conversation-search result opens the bar already filled
+with that query and on its first match. Unlike `Alt`+`F`, which searches across
+conversations, this searches only the conversation on screen — the same way a
+browser's find works on a page.
 
 `Ctrl`+`↑` and `Ctrl`+`↓` walk the open project's conversations in the order the
 bottom half of the sidebar lists them, newest first, so `↑` moves toward the newer

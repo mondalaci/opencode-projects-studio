@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { ChevronDown, ChevronUp, X } from "lucide-vue-next"
-import { closeFind, findFocusRequest } from "@/stores/find"
+import { closeFind, findFocusRequest, findSeed, findSeedRequest } from "@/stores/find"
 
 /**
  * Find bar for the open conversation (Ctrl+F).
@@ -23,7 +23,9 @@ const CURRENT = "studio-find-current"
 const canHighlight = typeof CSS !== "undefined" && "highlights" in CSS
 
 const input = ref<HTMLInputElement | null>(null)
-const query = ref("")
+// A seeded find starts on the term another view picked, so the first match is
+// already found by the time the bar is drawn.
+const query = ref(findSeed.value)
 const matches = ref<Range[]>([])
 const index = ref(0)
 
@@ -83,6 +85,15 @@ function collectTextNodes(root: HTMLElement): Text[] {
 }
 
 /**
+ * The term a seeded find is still waiting to see. Picking a conversation-search
+ * result asks for that term's first match, but the newly opened conversation can
+ * still be laying out when the bar mounts; until the thread holds the term, each
+ * recompute retries the reveal, so the jump is not lost to a render that
+ * finished a moment late.
+ */
+let awaitingSeed: string | null = null
+
+/**
  * Recompute the match list. `keep` is the index to hold onto when the thread
  * changes underneath (a streaming reply appending text), so the reader stays on
  * the match they are looking at rather than snapping back to the first.
@@ -116,9 +127,12 @@ function compute(keep: number, scroll: boolean) {
     }
   }
   matches.value = found
-  index.value = found.length ? Math.min(Math.max(keep, 0), found.length - 1) : 0
+  // A seeded find always lands on the first match, once the thread has one.
+  const seeded = awaitingSeed !== null && found.length > 0
+  if (seeded) awaitingSeed = null
+  index.value = seeded ? 0 : found.length ? Math.min(Math.max(keep, 0), found.length - 1) : 0
   paint()
-  if (scroll && found.length) reveal()
+  if (seeded || (scroll && found.length)) reveal()
 }
 
 /** Push the ranges into the highlight registry. */
@@ -211,6 +225,8 @@ function move(delta: number) {
 let revealTimer: ReturnType<typeof setTimeout> | null = null
 
 watch(query, () => {
+  // A term the reader typed is no longer a seeded first-match request.
+  if (query.value !== awaitingSeed) awaitingSeed = null
   compute(0, false)
   if (revealTimer) clearTimeout(revealTimer)
   revealTimer = setTimeout(reveal, 250)
@@ -246,6 +262,12 @@ onMounted(() => {
   void nextTick(() => {
     input.value?.focus()
     input.value?.select()
+    // A seeded term jumps straight to the first match; the reader asked to see
+    // it, and the reveal debounce exists for typing, which has not happened.
+    if (query.value.trim()) {
+      awaitingSeed = query.value
+      compute(0, true)
+    }
   })
   const root = thread()
   if (root) {
@@ -267,6 +289,18 @@ onBeforeUnmount(() => {
 watch(findFocusRequest, () => {
   void nextTick(() => {
     input.value?.focus()
+    input.value?.select()
+  })
+})
+
+// Another conversation-search result picked while the bar is already open: the
+// new conversation is on screen and the term still stands, so start over from
+// its first match rather than keeping the old index and scroll position.
+watch(findSeedRequest, () => {
+  query.value = findSeed.value
+  awaitingSeed = findSeed.value
+  void nextTick(() => {
+    compute(0, true)
     input.value?.select()
   })
 })

@@ -24,7 +24,7 @@ import { useAttention } from "@/stores/attention"
 import { attachments, draft, requestComposerFocus } from "@/stores/draft"
 import { openRequests, requestOpen, requestPromptStep, setHeldModifier, shortcutKeys, togglePronunciation } from "@/stores/shortcuts"
 import { openProjectPicker, toggleProjectPicker } from "@/stores/projectPicker"
-import { searchOpen, openSearch } from "@/stores/search"
+import { searchOpen, openSearch, focusSearch } from "@/stores/search"
 import { findOpen, openFind, closeFind } from "@/stores/find"
 import { compactReading, toggleReadingMode } from "@/stores/reading"
 import { applyScmWidth, SCM_DEFAULT_WIDTH, SCM_MAX_WIDTH, SCM_MIN_WIDTH, scmWidth, setScmWidth } from "@/stores/layout"
@@ -333,7 +333,10 @@ function onKeyDown(event: KeyboardEvent) {
       break
     case shortcutKeys.search:
       event.preventDefault()
-      openSearch()
+      // With the page already open the press reaches into it: focus the field,
+      // or toggle the project scope when the field itself has focus.
+      if (searchOpen.value) focusSearch()
+      else openSearch()
       break
     case shortcutKeys.effort:
       event.preventDefault()

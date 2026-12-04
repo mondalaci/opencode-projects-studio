@@ -18,11 +18,32 @@ export const findOpen = ref(false)
  */
 export const findFocusRequest = ref(0)
 
-export function openFind() {
+/**
+ * The term a fresh find opens with, e.g. the conversation-search query when one
+ * of its results is picked, so the find bar starts on the reason the
+ * conversation was opened.
+ */
+export const findSeed = ref("")
+
+/**
+ * Bumped each time a search view seeds a term. Picking another result with the
+ * same query is still a new request: the conversation changes underneath, and
+ * the find bar has to jump to that thread's first match.
+ */
+export const findSeedRequest = ref(0)
+
+export function openFind(seed?: string) {
+  if (seed !== undefined) {
+    findSeed.value = seed
+    findSeedRequest.value += 1
+  }
   findOpen.value = true
   findFocusRequest.value += 1
 }
 
 export function closeFind() {
   findOpen.value = false
+  // A seed belongs to the conversation it was picked for; Ctrl+F reopening the
+  // bar afterwards starts empty, as it always has.
+  findSeed.value = ""
 }
