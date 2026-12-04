@@ -2,6 +2,7 @@
 import { onMounted, ref } from "vue"
 import ChatShell from "./components/ChatShell.vue"
 import InstancePicker from "./components/InstancePicker.vue"
+import LinkPreview from "./components/LinkPreview.vue"
 import Spinner from "./components/Spinner.vue"
 import WindowResizeHandles from "./components/WindowResizeHandles.vue"
 import { useApp } from "@/stores/app"
@@ -44,6 +45,9 @@ onMounted(async () => {
   </div>
   <InstancePicker v-else-if="!connected" />
   <ChatShell v-else />
+  <!-- The window draws no status bar of its own, so a link's destination is
+       announced beside the pointer instead. -->
+  <LinkPreview />
   <!-- The window is frameless, so the grips that resize it are drawn here, in
        every screen, on top of everything else. -->
   <WindowResizeHandles />
