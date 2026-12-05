@@ -458,14 +458,19 @@ function chipNode(attachment: Attachment): HTMLElement {
   chip.dataset.kind = isImage(attachment.mime) ? "image" : "file"
   if (!isImage(attachment.mime)) chip.dataset.name = attachment.filename
   chip.title = isImage(attachment.mime)
-    ? `${attachment.filename} — double-click to enlarge`
+    ? `${attachment.filename} — click to enlarge`
     : attachment.filename
 
   if (isImage(attachment.mime)) {
     const image = document.createElement("img")
     image.src = attachment.url
     image.alt = attachment.filename
-    image.addEventListener("dblclick", (event) => {
+    // The pointer already promises a zoom, so one click has to deliver it, as
+    // it does for every other picture in the app. Keeping the mousedown off the
+    // editor leaves the caret where the writer put it, so closing the overlay
+    // returns to the same place in the text.
+    image.addEventListener("mousedown", (event) => event.preventDefault())
+    image.addEventListener("click", (event) => {
       event.preventDefault()
       event.stopPropagation()
       openImage(attachment.url, attachment.filename)
