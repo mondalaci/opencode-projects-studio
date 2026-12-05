@@ -1,5 +1,5 @@
 import { computed, ref } from "vue"
-import type { ServerClient } from "@/api/client"
+import { ServerError, type ServerClient } from "@/api/client"
 import { sessionDirectory, type FormInfo, type PermissionRequest, type ServerEvent, type SessionInfo } from "@/api/types"
 import { useProjects, RECENT_WINDOW_MS } from "./projects"
 import { useRecentChats } from "./recentChats"
@@ -324,7 +324,9 @@ export function useSessionState() {
         remember(session)
         const idle = session?.time?.idle
         if (idle && session?.time?.viewed && session.time.viewed >= idle) return
-      } catch {
+      } catch (err) {
+        // A conversation the server no longer has is not news to come back to.
+        if (err instanceof ServerError && err.status === 404) return
         /* no answer: fall through and notify, which is the safer mistake */
       }
     }
@@ -784,8 +786,10 @@ export function useSessionState() {
         remember(session)
         const idle = session?.time?.idle
         if (idle && session?.time?.viewed && session.time.viewed >= idle) viewed.add(sessionID)
-      } catch {
-        /* unread: leave that one alone */
+      } catch (err) {
+        // A conversation that no longer exists cannot be opened, so its mark
+        // would keep its project green forever. Drop it.
+        if (err instanceof ServerError && err.status === 404) viewed.add(sessionID)
       }
     })
     if (!viewed.size) return
