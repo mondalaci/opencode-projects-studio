@@ -38,6 +38,8 @@ const filesApi = {
   list: (directory) => ipcRenderer.invoke("files:list", directory),
   /** Read one file for the read-only viewer. */
   read: (request) => ipcRenderer.invoke("files:read", request),
+  /** A media file — image, sound, video — as a data URL the viewer can show. */
+  preview: (request) => ipcRenderer.invoke("files:preview", request),
   /** An image a reply points at by absolute path, as a data URL. */
   image: (absolute) => ipcRenderer.invoke("files:image", absolute),
 }

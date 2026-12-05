@@ -304,7 +304,7 @@ src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
     ConfirmDialog.vue     Modal confirmation before a project or conversation is deleted
     SourceControl.vue     Right-hand source-control panel (flat, full paths)
     DiffViewer.vue        Split/unified diff view
-    FileViewer.vue        Read-only file view (markdown drawn as a document)
+    FileViewer.vue        Read-only file view (markdown as a document, media as a player)
     FilterBar.vue         The in-place source-control filter (Ctrl+P)
     FindBar.vue           Browser-style find bar over the open conversation (Ctrl+F)
     WindowControls.vue    Minimize / maximize / close for the frameless window
@@ -772,8 +772,10 @@ not persist for that run.
   `shell.openExternal`. A path to a file on this machine — absolute, anchored at
   `~`, `file:` or relative to the open project — opens in the studio's read-only
   file view instead, since the app is served over loopback HTTP and a path on
-  that origin is not a page. A same-origin navigation is let through, because a
-  reload arrives as one.
+  that origin is not a page. A file there that is a picture, a sound or a video
+  is shown or played rather than reported as binary: a reply that links the TTS
+  samples it made is meant to be listened to. A same-origin navigation is let
+  through, because a reload arrives as one.
 - If `ELECTRON_RUN_AS_NODE` is set in the environment, Electron behaves as plain
   Node; `npm run app:dev` clears it for the child process, and the main process
   exits with an explanatory message if it is still set.

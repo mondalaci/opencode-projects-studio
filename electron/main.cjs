@@ -287,6 +287,8 @@ function registerIpc() {
   // which may sit outside the project.
   ipcMain.handle("files:list", (_event, dir) => files.list(dir))
   ipcMain.handle("files:read", (_event, payload) => files.read(payload?.dir, payload?.path))
+  // A file the view draws rather than lists: an image, a sound, a video.
+  ipcMain.handle("files:preview", (_event, payload) => files.preview(payload?.dir, payload?.path))
   // An image a reply points at by absolute path, for the thread to show.
   ipcMain.handle("files:image", (_event, absolute) => files.image(absolute))
 

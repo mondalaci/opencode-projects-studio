@@ -19,6 +19,12 @@ const MAX_DEPTH = 12
 const MAX_FILE_BYTES = 256 * 1024
 /** An inline image travels as a data URL, so it has to stay worth a message. */
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024
+/**
+ * A preview is carried the same way, base64 being a third larger than the file,
+ * so the ceiling is about what the IPC copy of one file may cost rather than
+ * what Chromium will decode.
+ */
+const MAX_MEDIA_BYTES = 32 * 1024 * 1024
 
 /** The image formats a reply may point at, by extension. */
 const IMAGE_MIME = {
@@ -28,6 +34,31 @@ const IMAGE_MIME = {
   ".gif": "image/gif",
   ".webp": "image/webp",
   ".avif": "image/avif",
+}
+
+/**
+ * Everything the file view can show in place of a line grid, by extension.
+ *
+ * The artifacts a reply links are often not text at all — a TTS sample is a WAV,
+ * a screenshot is a PNG — and a link to one of them used to open on "binary file
+ * — nothing to show", which reads as a broken link when the file is right there.
+ * Only formats Chromium itself decodes are listed: a container it cannot play
+ * would fail silently behind a player, so those stay binary.
+ */
+const MEDIA_MIME = {
+  ...IMAGE_MIME,
+  ".wav": "audio/wav",
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
+  ".opus": "audio/ogg",
+  ".flac": "audio/flac",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".ogv": "video/ogg",
+  ".mov": "video/quicktime",
 }
 
 const SKIP_DIRECTORIES = new Set([
@@ -125,7 +156,8 @@ async function list(dir) {
 }
 
 /**
- * Read one file for the read-only viewer.
+ * The file a viewer path names, or null when a relative one climbs out of the
+ * project it was asked about.
  *
  * A project-relative path is scoped to the project — resolved from its git root,
  * and refused when it climbs out — because that is what the file search means.
@@ -133,23 +165,27 @@ async function list(dir) {
  * a reply links the plan it wrote to the artifacts tree, and that file is
  * outside every project by design. The scoping keeps a relative request honest;
  * it is not there to hide the rest of the machine from a link the reader chose
- * to click.
+ * to click. Reading and previewing both resolve a path here, so a link lands on
+ * the same file whichever of the two the view goes on to use.
  */
+async function resolveTarget(dir, target) {
+  if (path.isAbsolute(target) || target.startsWith("~")) return path.resolve(expandHome(target))
+  const repo = await repoInfo(dir)
+  const root = repo.isRepo ? repo.root : dir
+  const full = path.resolve(root, target)
+  const prefix = root.endsWith(path.sep) ? root : root + path.sep
+  if (full !== root && !full.startsWith(prefix)) return null
+  return full
+}
+
+/** Read one file for the read-only viewer. */
 async function read(dir, target) {
   if (typeof dir !== "string" || typeof target !== "string" || !target) {
     return { ok: false, error: "Invalid path" }
   }
 
-  let full
-  if (path.isAbsolute(target) || target.startsWith("~")) {
-    full = path.resolve(expandHome(target))
-  } else {
-    const repo = await repoInfo(dir)
-    const root = repo.isRepo ? repo.root : dir
-    full = path.resolve(root, target)
-    const prefix = root.endsWith(path.sep) ? root : root + path.sep
-    if (full !== root && !full.startsWith(prefix)) return { ok: false, error: "Path is outside the project" }
-  }
+  const full = await resolveTarget(dir, target)
+  if (!full) return { ok: false, error: "Path is outside the project" }
 
   let stat
   try {
@@ -181,6 +217,57 @@ async function read(dir, target) {
   } finally {
     await handle.close()
   }
+}
+
+/**
+ * A file's bytes as a data URL, with the kind its MIME type names.
+ *
+ * A data URL is the shape a page can show without a URL of its own: the studio
+ * is served over loopback HTTP, where a path like `/home/laci/...` is a path on
+ * the app's own origin, not a file.
+ */
+async function mediaDataUrl(file, stat, mime) {
+  try {
+    const buffer = await fs.readFile(file)
+    return {
+      ok: true,
+      kind: mime.slice(0, mime.indexOf("/")),
+      mime,
+      size: stat.size,
+      dataUrl: `data:${mime};base64,${buffer.toString("base64")}`,
+    }
+  } catch {
+    return { ok: false, error: "Could not read the file" }
+  }
+}
+
+/**
+ * A media file for the file view, as a data URL it can show or play.
+ *
+ * A reply links what it made — a TTS sample in the artifacts tree — and the
+ * click lands in the same viewer a text file does, so the path is resolved the
+ * same way `read` resolves it: scoped to the project when relative, taken as
+ * written when absolute. Only a known extension and a size worth carrying are
+ * turned into a data URL, so a link to something else cannot have the whole of
+ * it shipped over IPC.
+ */
+async function preview(dir, target) {
+  if (typeof dir !== "string" || typeof target !== "string" || !target) {
+    return { ok: false, error: "Invalid path" }
+  }
+  const full = await resolveTarget(dir, target)
+  if (!full) return { ok: false, error: "Path is outside the project" }
+  const mime = MEDIA_MIME[path.extname(full).toLowerCase()]
+  if (!mime) return { ok: false, error: "This file has no preview" }
+  let stat
+  try {
+    stat = await fs.stat(full)
+  } catch {
+    return { ok: false, error: "File not found" }
+  }
+  if (!stat.isFile()) return { ok: false, error: "Not a file" }
+  if (stat.size > MAX_MEDIA_BYTES) return { ok: false, error: "Too large to preview here" }
+  return mediaDataUrl(full, stat, mime)
 }
 
 /**
@@ -227,12 +314,7 @@ async function image(absolute) {
   }
   if (!stat.isFile()) return { ok: false, error: "Not a file" }
   if (stat.size > MAX_IMAGE_BYTES) return { ok: false, error: "Image is too large" }
-  try {
-    const buffer = await fs.readFile(file)
-    return { ok: true, dataUrl: `data:${mime};base64,${buffer.toString("base64")}`, size: stat.size }
-  } catch {
-    return { ok: false, error: "Could not read the file" }
-  }
+  return mediaDataUrl(file, stat, mime)
 }
 
-module.exports = { list, read, image, MAX_FILE_BYTES, MAX_IMAGE_BYTES }
+module.exports = { list, read, preview, image, MAX_FILE_BYTES, MAX_IMAGE_BYTES, MAX_MEDIA_BYTES }

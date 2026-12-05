@@ -128,6 +128,23 @@ export interface FileImageResult {
 }
 
 /**
+ * A media file for the read-only view — the shape an artifact link lands in
+ * when the file is not text, so a TTS sample plays instead of reading "binary
+ * file — nothing to show".
+ */
+export interface FilePreviewResult {
+  ok: boolean
+  error?: string
+  /** Which element draws it, taken from the MIME type. */
+  kind?: "image" | "audio" | "video"
+  mime?: string
+  /** The file itself, base64-encoded, ready to be a `src`. */
+  dataUrl?: string
+  /** Size on disk, in bytes. */
+  size?: number
+}
+
+/**
  * Desktop attention: the popup for a conversation that wants a human.
  *
  * There is no tray or badge — the notification is the only native surface, and
@@ -153,6 +170,11 @@ export interface DesktopFilesApi {
    * link in a reply does.
    */
   read(request: { dir: string; path: string }): Promise<FileReadResult>
+  /**
+   * A media file for the read-only view, as a data URL. The path is resolved as
+   * `read` resolves it; a file without a known preview format is refused.
+   */
+  preview(request: { dir: string; path: string }): Promise<FilePreviewResult>
   /** An image a reply points at by absolute path, as a data URL. */
   image(absolute: string): Promise<FileImageResult>
 }

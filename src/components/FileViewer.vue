@@ -4,8 +4,10 @@ import { FileDiff, RefreshCw } from "lucide-vue-next"
 import EditorHeader from "./EditorHeader.vue"
 import Markdown from "./Markdown.vue"
 import Spinner from "./Spinner.vue"
+import { openImage } from "@/stores/lightbox"
 import { useFileViewer } from "@/stores/fileViewer"
 import { useGit, type GitRow } from "@/stores/git"
+import { formatBytes } from "@/utils/file"
 import { highlightLines, languageForPath } from "@/utils/highlight"
 
 /**
@@ -18,7 +20,9 @@ import { highlightLines, languageForPath } from "@/utils/highlight"
  *
  * A markdown file is drawn as the document it is rather than as its source: a
  * plan linked from a reply is meant to be read, and its headings, lists and
- * links are the shape of it. Every other file keeps the numbered-line grid.
+ * links are the shape of it. A picture, a sound or a video is drawn as itself —
+ * a reply links the TTS samples it made, and a player is what the click asked
+ * for. Every other file keeps the numbered-line grid.
  */
 const viewer = useFileViewer()
 const git = useGit()
@@ -33,6 +37,9 @@ const shownLines = computed(() => allLines.value.slice(0, MAX_RENDERED_LINES))
 
 /** A markdown file, whose text is drawn as a document instead of as source. */
 const isDocument = computed(() => /\.(md|markdown)$/i.test(view.value?.path ?? ""))
+
+/** The file's own name, for an image's alt text. */
+const name = computed(() => view.value?.path.split(/[\\/]/).pop() ?? "")
 
 /**
  * Highlighted HTML per line, or null when the language is unknown or the file is
@@ -67,6 +74,12 @@ function close() {
   viewer.close()
 }
 
+/** An image preview opens enlarged, as an image in the thread does. */
+function enlarge() {
+  const preview = view.value?.preview
+  if (preview?.kind === "image") openImage(preview.url, name.value)
+}
+
 /** Hand the file over to the diff viewer when there is something to compare. */
 async function showDiff() {
   const row = changed.value
@@ -98,8 +111,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
   <div v-if="view" class="file-view editor-code">
     <EditorHeader :path="view.path" @close="close">
       <template #path-extra>
-        <span v-if="view.binary" class="tag">binary</span>
+        <span v-if="view.binary" class="tag">{{ view.preview?.kind ?? "binary" }}</span>
         <span v-else class="tag">{{ allLines.length.toLocaleString() }} lines</span>
+        <span v-if="view.binary && view.size" class="tag">{{ formatBytes(view.size) }}</span>
       </template>
       <template #actions>
         <button v-if="changed" class="editor-icon" title="Show uncommitted changes" @click="showDiff">
@@ -111,7 +125,23 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
 
     <div v-if="view.loading" class="state"><Spinner :size="18" /></div>
     <div v-else-if="view.error" class="state error">{{ view.error }}</div>
-    <div v-else-if="view.binary" class="state">Binary file — nothing to show.</div>
+
+    <div v-else-if="view.preview" class="body media">
+      <img
+        v-if="view.preview.kind === 'image'"
+        :src="view.preview.url"
+        :alt="name"
+        class="zoomable"
+        title="Click to enlarge"
+        @click="enlarge"
+      />
+      <audio v-else-if="view.preview.kind === 'audio'" :src="view.preview.url" controls autoplay />
+      <video v-else :src="view.preview.url" controls />
+    </div>
+
+    <div v-else-if="view.binary" class="state">
+      {{ view.previewError ?? "Binary file — nothing to show." }}
+    </div>
 
     <div v-else-if="isDocument" class="body doc">
       <p v-if="view.truncated" class="notice">Showing the beginning of this file.</p>
@@ -184,6 +214,34 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
 .doc > .markdown {
   max-width: 780px;
   margin: 0 auto;
+}
+
+/* A picture, a sound or a video sits in the middle of the pane, at the size the
+   pane allows, rather than along its top edge as a line grid does. */
+.media {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.media img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+}
+.media img.zoomable {
+  cursor: zoom-in;
+}
+.media audio {
+  width: min(560px, 100%);
+}
+.media video {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
 }
 table.grid {
   border-collapse: collapse;
