@@ -79,6 +79,26 @@ const unread = ref<Set<string>>(loadUnread())
 const globalLive = ref(false)
 
 /**
+ * How long a finish waits before it counts as unread.
+ *
+ * A quiet finish — a "push" with nothing to push — is marked viewed by the
+ * server's quiet-push plug-in the moment the turn ends. That mark and the idle
+ * event which starts this timer race each other, because the mark can only name
+ * the idle stamp the server writes as the turn ends. Giving it a moment to land
+ * and then asking the server is what keeps a no-op push from chiming and
+ * lighting the row; a finish the server does not call viewed is news.
+ */
+const UNREAD_SETTLE_MS = 1000
+
+/** Finishes waiting to be confirmed, by conversation. */
+const unreadTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+function clearUnreadTimers() {
+  for (const timer of unreadTimers.values()) clearTimeout(timer)
+  unreadTimers.clear()
+}
+
+/**
  * Conversation id → title and directory, for conversations the recent list does
  * not hold.
  *
@@ -256,15 +276,60 @@ export function useSessionState() {
     void resolveInfo(sessionID, directory)
   }
 
-  function markUnreadIfUnwatched(sessionID: string) {
-    if (
+  /** Whether a finish is still news by the time its check comes due. */
+  function stillNews(sessionID: string): boolean {
+    return (
       countsAsUnread({ isCurrent: sessions.currentID.value === sessionID, focused: !unfocused() }) &&
-      !unread.value.has(sessionID)
-    ) {
-      unread.value = new Set(unread.value).add(sessionID)
-      persistUnread()
-      void resolveInfo(sessionID)
+      !isWorking(sessionID)
+    )
+  }
+
+  /** Add a finish to the unread set, once. */
+  function markUnread(sessionID: string) {
+    if (unread.value.has(sessionID)) return
+    unread.value = new Set(unread.value).add(sessionID)
+    persistUnread()
+    void resolveInfo(sessionID)
+  }
+
+  /** Queue a finish for the viewed check, replacing any check already waiting. */
+  function scheduleUnread(sessionID: string) {
+    if (!stillNews(sessionID) || unread.value.has(sessionID)) return
+    const waiting = unreadTimers.get(sessionID)
+    if (waiting) clearTimeout(waiting)
+    unreadTimers.set(
+      sessionID,
+      setTimeout(() => {
+        unreadTimers.delete(sessionID)
+        void confirmUnread(sessionID)
+      }, UNREAD_SETTLE_MS),
+    )
+  }
+
+  /**
+   * Mark a finish unread unless the server already says somebody saw it.
+   *
+   * The quiet-push plug-in posts the viewed marker for a push that changed
+   * nothing; its marker names the idle stamp, so it can only appear after the
+   * idle event that scheduled this check. A conversation still working has no
+   * finish to report, and one opened while the check was in flight is not news
+   * either.
+   */
+  async function confirmUnread(sessionID: string) {
+    if (unread.value.has(sessionID) || !stillNews(sessionID)) return
+    const client = activeClient
+    if (client) {
+      try {
+        const session = await client.getSession(sessionID)
+        remember(session)
+        const idle = session?.time?.idle
+        if (idle && session?.time?.viewed && session.time.viewed >= idle) return
+      } catch {
+        /* no answer: fall through and notify, which is the safer mistake */
+      }
     }
+    if (!stillNews(sessionID)) return
+    markUnread(sessionID)
   }
 
   /** Fold one event from the global stream into the state. */
@@ -295,7 +360,7 @@ export function useSessionState() {
         if (!sessionID) break
         patch(sessionID, { status: "idle" })
         if (countsAsUnread({ isCurrent: sessions.currentID.value === sessionID, focused: !unfocused() })) {
-          markUnreadIfUnwatched(sessionID)
+          scheduleUnread(sessionID)
         } else {
           // This window watched it finish, so its row shows no green dot -
           // publish that, or the panel would light one up.
@@ -573,6 +638,7 @@ export function useSessionState() {
 
   function stop() {
     touchLastRun()
+    clearUnreadTimers()
     controller?.abort()
     controller = null
     activeClient = null
@@ -697,7 +763,7 @@ export function useSessionState() {
       if (idle <= bootCutoff) continue
       if (adopted.has(session.id)) continue
       adopted.add(session.id)
-      markUnreadIfUnwatched(session.id)
+      markUnread(session.id)
     }
   }
 
