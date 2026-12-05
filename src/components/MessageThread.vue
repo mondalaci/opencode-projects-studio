@@ -111,18 +111,43 @@ const BOTTOM_EPSILON = 8
 const RETURN_SCREENS = 1
 
 /**
- * Whether the reader has been further up the conversation than that band since
- * the follow last held them.
+ * How far up the conversation the reader has scrolled since the follow last held
+ * them, and how much of that they have come back down — both in pixels of their
+ * own travel.
  *
- * Coming back into the band is a return only from somewhere further away. A
- * reader who nudged the thread up half a screen to re-read a line and then
- * nudged it back down is reading *around* the end, not returning to it, and
- * picking the follow up on that nudge moves the text under their eyes on the
- * next token: a scroll of a few pixels answered by the whole tail. That is the
- * "scroll down even a bit and it goes all the way to the bottom" that the band
- * on its own produced.
+ * Coming back into the band is a return only once they have undone half of the
+ * way they went up. A reader who nudged the thread up half a screen to re-read a
+ * line and then nudged it back down is reading *around* the end, not returning
+ * to it, and taking them to the bottom on that nudge moves the text under their
+ * eyes: a scroll of a few pixels answered by the whole tail.
+ *
+ * Travel rather than the distance to the end, because while a turn writes the
+ * end keeps moving away from them — a reader coming back down can be as far from
+ * it as when they started, and the distance alone would never see the return.
+ *
+ * Requiring a whole screenful of strays, as the rule before this one did, made
+ * the ordinary gesture impossible: scroll up a little to re-read, scroll back
+ * down to the new text. Half a screen up never counted as having left, so coming
+ * back never counted as returning, and the thread sat behind the reply for the
+ * rest of the turn — the follow that "routinely stops".
  */
-let strayed = false
+let escaped = 0
+let returned = 0
+
+/**
+ * Arm the follow again, at the end of the conversation, forgetting the trip the
+ * reader made away from it.
+ */
+function armFollow() {
+  escaped = 0
+  returned = 0
+  pinned.value = true
+}
+
+/** Stop following: the reader has taken the thread somewhere of their own. */
+function disarmFollow() {
+  pinned.value = false
+}
 
 /**
  * Where our own follow last put the thread, so the scroll event it raises is not
@@ -299,9 +324,10 @@ function onScroll() {
   const el = viewport.value
   if (!el) return
   const top = el.scrollTop
+  const moved = top - lastTop
   // Which way this event moved the thread. Read before the follow's own echo is
   // discounted below, so the next event compares against where we actually are.
-  const down = top > lastTop + 0.5
+  const down = moved > 0.5
   lastTop = top
   if (followed !== null) {
     const ours = followed
@@ -319,10 +345,15 @@ function onScroll() {
   // the reader returning, and re-pinning on it would drag a long conversation to
   // its end as soon as the messages came back.
   if (loading.value) return
+  // The reader's own travel, up or down. Content growth moves the end of the
+  // thread, not the offset the reader is at, so a difference in the offset is
+  // what they did rather than what the reply did.
+  if (moved < -0.5) escaped -= moved
+  else if (moved > 0.5 && !pinned.value) returned += moved
   // Any scroll of the reader's own that leaves the bottom detaches immediately,
   // so even a small scroll-up during streaming sticks instead of being pulled
-  // back. Going the other way, a reader who has been further up the conversation
-  // and is coming back down into the last screenful is asking for the live end:
+  // back. Going the other way, a reader who has come back down half of the way
+  // they went up, and is inside the last screenful, is asking for the live end:
   // follow again, and let the follow carry them there as the reply grows. The
   // scroll itself does not take them: writing the end under their hand is the
   // jump they did not ask for, and in a thread at rest nothing would follow it
@@ -336,14 +367,15 @@ function onScroll() {
   // them past what they were reading.
   const distance = el.scrollHeight - top - el.clientHeight
   const band = el.clientHeight * RETURN_SCREENS
-  const returning = down && isBusy.value && strayed && distance <= band
-  pinned.value = distance <= BOTTOM_EPSILON || returning
-  strayed = !pinned.value && distance > band
+  const coming = returned >= Math.max(escaped / 2, BOTTOM_EPSILON)
+  const returning = down && isBusy.value && coming && distance <= band
+  if (distance <= BOTTOM_EPSILON || returning) armFollow()
+  else disarmFollow()
   remember()
 }
 
 function detach() {
-  pinned.value = false
+  disarmFollow()
 }
 
 /**
@@ -388,10 +420,7 @@ function onWheel(event: WheelEvent) {
   // Down with nowhere further down to go: the thread is already at the end, so
   // no scroll of its own will ever come to say so. Take the wheel itself as the
   // reader asking for the end, and follow again.
-  if (event.deltaY > 0 && atEnd(el)) {
-    pinned.value = true
-    strayed = false
-  }
+  if (event.deltaY > 0 && atEnd(el)) armFollow()
 }
 
 function onTouchStart(event: TouchEvent) {
@@ -447,11 +476,11 @@ async function restoreScroll() {
   if (!el) return
   const place = id ? places.get(id) : undefined
   if (!place || place.pinned) {
-    pinned.value = true
+    armFollow()
     pinToBottom(true)
     return
   }
-  pinned.value = false
+  disarmFollow()
   followed = null
   el.scrollTop = place.top
   const row = place.anchor
@@ -462,7 +491,10 @@ async function restoreScroll() {
     el.scrollTop += row.getBoundingClientRect().top - edge - place.anchor.offset
   }
   lastTop = el.scrollTop
-  strayed = el.scrollHeight - el.scrollTop - el.clientHeight > el.clientHeight * RETURN_SCREENS
+  // Put back this far up the conversation, the reader has that much to come back
+  // before a scroll toward the end counts as a return.
+  escaped = el.scrollHeight - el.scrollTop - el.clientHeight
+  returned = 0
 }
 
 /**
@@ -515,8 +547,7 @@ watch(loading, (value) => {
 })
 
 watch(scrollToBottomRequest, () => {
-  pinned.value = true
-  strayed = false
+  armFollow()
   void scrollToBottom(true)
 })
 
@@ -544,11 +575,13 @@ watch(
     // was higher up must not be pulled to the bottom while it loads, and the
     // turns they had opened there are opened again.
     const place = id ? places.get(id) : undefined
-    pinned.value = !place || place.pinned
+    if (!place || place.pinned) armFollow()
+    else disarmFollow()
     opened.value = new Set(place?.opened ?? [])
     followed = null
     lastTop = 0
-    strayed = false
+    escaped = 0
+    returned = 0
   },
   { flush: "post" },
 )
@@ -576,7 +609,8 @@ watch(
  */
 onMounted(() => {
   const place = currentSessionID.value ? places.get(currentSessionID.value) : undefined
-  pinned.value = !place || place.pinned
+  if (!place || place.pinned) armFollow()
+  else disarmFollow()
   if (place) opened.value = new Set(place.opened)
   void restoreScroll()
   requestAnimationFrame(() => void restoreScroll())
