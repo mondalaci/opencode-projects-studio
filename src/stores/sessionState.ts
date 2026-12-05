@@ -81,12 +81,13 @@ const globalLive = ref(false)
 /**
  * How long a finish waits before it counts as unread.
  *
- * A quiet finish — a "push" with nothing to push — is marked viewed by the
- * server's quiet-push plug-in the moment the turn ends. That mark and the idle
- * event which starts this timer race each other, because the mark can only name
- * the idle stamp the server writes as the turn ends. Giving it a moment to land
- * and then asking the server is what keeps a no-op push from chiming and
- * lighting the row; a finish the server does not call viewed is news.
+ * A push is marked viewed by the server's quiet-push plug-in the moment the
+ * turn ends — a routine push, whether it shipped a commit or found nothing to
+ * ship. That mark and the idle event which starts this timer race each other,
+ * because the mark can only name the idle stamp the server writes as the turn
+ * ends. Giving it a moment to land and then asking the server is what keeps a
+ * push from chiming and lighting the row; a finish the server does not call
+ * viewed is news.
  */
 const UNREAD_SETTLE_MS = 1000
 

@@ -447,15 +447,17 @@ a conversation as seen just because the row is on screen. A finish that arrived
 while the app was closed is adopted as unread instead, so its tile stays until
 you open it.
 
-A finish is not news when the turn only confirmed there was nothing to do. A
-prompt that is just `push` whose turn leaves the repository exactly as it found
-it — same `HEAD`, same upstream, clean tree — is a no-op, and the server-side
-`quiet-push` plug-in (`~/.config/opencode/plugin/quiet-push.ts`) marks that
-finish viewed the moment it ends. The studio gives that mark a moment to land
-before it calls a finish unread, so a no-op push neither chimes nor lights a
-row; the Cinnamon panel reads the same server marker, so it stays quiet too.
-Anything the turn actually did — a commit, a push, work left uncommitted, a
-failed command — is reported as before.
+A finish is not news when the turn only carried out a push. A prompt that is
+just `push` whose turn ends successfully with the branch level with its upstream
+— whether it shipped a commit or found nothing to ship — is a routine errand,
+and the server-side `quiet-push` plug-in
+(`~/.config/opencode/plugin/quiet-push.ts`) marks that finish viewed the moment
+it ends. The studio gives that mark a moment to land before it calls a finish
+unread, so a push neither chimes nor lights a row; the Cinnamon panel reads the
+same server marker, so it stays quiet too. Unrelated work left uncommitted is
+ignored, since the agent often leaves it out of the push. A push left unsettled
+— a commit the remote refused, a branch with no upstream, a failed or
+interrupted turn — is reported as before.
 
 ### The web chat app's conversations
 
