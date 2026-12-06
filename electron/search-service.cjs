@@ -22,6 +22,9 @@
  *     keeps answering while it runs
  *   - `max(session_message.time_updated)` as a cheap cross-process change
  *     detector; when it advances, index messages newer than the stored watermark
+ *   - a periodic reconcile against `session_v2` drops rows whose conversation
+ *     no longer exists, so a deletion is reflected in search rather than
+ *     lingering in the index forever
  *
  * Endpoints (also served under `/search-api`, the path the renderer uses):
  *   GET /health
@@ -36,6 +39,7 @@
  *   SEARCH_HOST      bind address             (default 127.0.0.1)
  *   SEARCH_ORIGINS   extra CORS origins       (none; loopback is always allowed)
  *   SEARCH_POLL_MS   sync poll interval       (default 1000)
+ *   SEARCH_PRUNE_MS  deleted-session sweep interval (default 60000)
  */
 const { DatabaseSync } = require("node:sqlite")
 const { createServer } = require("node:http")
@@ -55,9 +59,10 @@ const ORIGINS = (process.env.SEARCH_ORIGINS ?? "")
   .map((value) => value.trim())
   .filter(Boolean)
 const POLL_MS = Number(process.env.SEARCH_POLL_MS || 1000)
+const PRUNE_MS = Number(process.env.SEARCH_PRUNE_MS || 60_000)
 
 /** Bump when the index schema changes; the index is rebuilt on mismatch. */
-const SCHEMA_VERSION = 3
+const SCHEMA_VERSION = 4
 
 /** Messages indexed per sync step; a long backfill yields between steps. */
 const PAGE = 2000
@@ -132,6 +137,7 @@ function openIndex(file) {
       DROP TABLE IF EXISTS message_fts;
       DROP TABLE IF EXISTS messages;
       DROP TABLE IF EXISTS source_state;
+      DROP TABLE IF EXISTS live_sessions;
     `)
     db.prepare(
       "INSERT INTO meta(key, value) VALUES('schema', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -167,6 +173,9 @@ function openIndex(file) {
       db_path TEXT,
       watermark INTEGER
     );
+    -- The conversations the last reconcile saw in the source, so a deleted one
+    -- can be subtracted rather than searched for.
+    CREATE TABLE IF NOT EXISTS live_sessions (id TEXT PRIMARY KEY);
   `)
 
   return db
@@ -202,6 +211,7 @@ let pollTimer = null
 let polls = 0
 let lastError = null
 let lastSync = {}
+let lastPrune = {}
 /** Sources with work queued, and whether a pump is already scheduled. */
 const pending = new Set()
 let pumping = false
@@ -295,6 +305,85 @@ function pump() {
   }
   if (!more) pending.delete(name)
   setImmediate(pump)
+}
+
+/* -------------------------------------------------------------------------- */
+/* Deletions                                                                   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Conversations the index has seen, per source, from the previous reconcile.
+ * Keeping the set in memory turns the common case — nothing was deleted — into
+ * a comparison with no writes at all.
+ */
+const liveCache = new Map()
+
+/**
+ * Drop indexed messages whose conversation is no longer in the source.
+ *
+ * A deletion does not move `max(time_updated)`, so the watermark never notices
+ * one; this reconcile is what keeps the index honest. The first pass of a
+ * process also cleans up rows left by conversations deleted while the app was
+ * closed, which is why it does a full sweep rather than only the difference.
+ */
+function pruneSource(source) {
+  let ids
+  try {
+    ids = withSource(source, (db) => db.prepare("SELECT id FROM session_v2").all().map((row) => row.id))
+  } catch (error) {
+    console.warn(`[search] prune skipped for ${source.name}:`, error?.message ?? error)
+    return 0
+  }
+
+  const live = new Set(ids)
+  const previous = liveCache.get(source.name)
+  liveCache.set(source.name, live)
+
+  // A first pass sweeps everything the index holds; later passes only touch
+  // conversations that disappeared since the previous look.
+  const gone = previous ? [...previous].filter((id) => !live.has(id)) : null
+  if (gone && gone.length === 0) return 0
+
+  let removed = 0
+  index.exec("BEGIN IMMEDIATE")
+  try {
+    if (gone) {
+      for (let i = 0; i < gone.length; i += 400) {
+        const chunk = gone.slice(i, i + 400)
+        const marks = chunk.map(() => "?").join(", ")
+        removed += index
+          .prepare(`DELETE FROM messages WHERE source = ? AND session_id IN (${marks})`)
+          .run(source.name, ...chunk).changes
+      }
+    } else {
+      statements.clearLive.run()
+      for (const id of live) statements.insertLive.run(id)
+      removed = statements.deleteOrphans.run(source.name).changes
+    }
+    index.exec("COMMIT")
+  } catch (error) {
+    try {
+      index.exec("ROLLBACK")
+    } catch {
+      /* the transaction is already gone */
+    }
+    throw error
+  }
+
+  lastPrune[source.name] = { live: live.size, removed, at: Date.now() }
+  if (removed) console.log(`[search] ${source.name}: dropped ${removed} messages of deleted conversations`)
+  return removed
+}
+
+function pruneAll() {
+  for (const source of sources) {
+    try {
+      pruneSource(source)
+    } catch (error) {
+      lastError = String(error)
+      console.error(`[search] prune failed for ${source.name}:`, error)
+    }
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -485,6 +574,7 @@ function handle(request, response) {
       polls,
       lastError,
       lastSync,
+      lastPrune,
       sources: sources.map((source) => ({
         name: source.name,
         db: source.path,
@@ -525,6 +615,7 @@ async function start(options = {}) {
   sources = parseSources(options)
   sourceByName = new Map(sources.map((source) => [source.name, source]))
   sessionCaches = new Map()
+  liveCache.clear()
 
   index = openIndex(dbFile)
   statements = {
@@ -539,6 +630,11 @@ async function start(options = {}) {
          session_id = excluded.session_id, updated = excluded.updated, text = excluded.text`,
     ),
     parts: index.prepare("SELECT count(*) AS n FROM messages WHERE source = ?"),
+    insertLive: index.prepare("INSERT OR IGNORE INTO live_sessions(id) VALUES (?)"),
+    clearLive: index.prepare("DELETE FROM live_sessions"),
+    deleteOrphans: index.prepare(
+      "DELETE FROM messages WHERE source = ? AND session_id NOT IN (SELECT id FROM live_sessions)",
+    ),
     search: index.prepare(
       `SELECT m.source AS source, m.session_id AS session_id, m.message_id AS message_id,
               bm25(message_fts) AS score,
@@ -570,9 +666,13 @@ async function start(options = {}) {
       const onListening = () => {
         server.off("error", onError)
         listening = true
+        // A carried-over index may hold conversations deleted while the app was
+        // closed; the first reconcile is a full sweep and clears them.
+        pruneAll()
         pollTimer = setInterval(() => {
           polls++
           queueSync()
+          if (PRUNE_MS > 0 && polls % Math.max(1, Math.round(PRUNE_MS / POLL_MS)) === 0) pruneAll()
         }, POLL_MS)
         // First pass right away, so an index carried over from an earlier run is
         // brought up to date without waiting a poll interval.
