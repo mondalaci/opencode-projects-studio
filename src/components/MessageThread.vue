@@ -111,27 +111,30 @@ const BOTTOM_EPSILON = 8
 const RETURN_SCREENS = 1
 
 /**
- * How far up the conversation the reader has scrolled since the follow last held
- * them, and how much of that they have come back down — both in pixels of their
- * own travel.
+ * How far down the reader has to have come, in one run, for a scroll inside that
+ * last screen to count as asking for the end again.
  *
- * Coming back into the band is a return only once they have undone half of the
- * way they went up. A reader who nudged the thread up half a screen to re-read a
- * line and then nudged it back down is reading *around* the end, not returning
- * to it, and taking them to the bottom on that nudge moves the text under their
- * eyes: a scroll of a few pixels answered by the whole tail.
+ * Travel, not the distance to the end, because while a turn writes the end keeps
+ * moving away from them: a reader who scrolls down to the newest text can be as
+ * far from it as when they started, and the distance alone would never see them
+ * arrive.
  *
- * Travel rather than the distance to the end, because while a turn writes the
- * end keeps moving away from them — a reader coming back down can be as far from
- * it as when they started, and the distance alone would never see the return.
+ * A run since the last upward move, not a share of the way back up. A share was
+ * a number the reader could never come back from when the thread had added to it:
+ * every upward change of the offset counted as their travel — including the ones
+ * the thread made on its own, a row above re-laying out shorter or an estimate
+ * becoming a real height — so the reader had to undo half of a distance they
+ * never went. Scrolling all the way back into view did not reach it, and the
+ * follow stayed off for the rest of the turn: the thread sitting still while the
+ * reply ran on below the fold.
  *
- * Requiring a whole screenful of strays, as the rule before this one did, made
- * the ordinary gesture impossible: scroll up a little to re-read, scroll back
- * down to the new text. Half a screen up never counted as having left, so coming
- * back never counted as returning, and the thread sat behind the reply for the
- * rest of the turn — the follow that "routinely stops".
+ * A run has to be long enough to be a decision: a nudge of a few pixels back down
+ * after nudging up is reading *around* the end, not returning to it, and the
+ * follow would take the whole tail as the answer to it.
  */
-let escaped = 0
+const RETURN_RUN = 120
+
+/** How far down the reader has come since they last went up. */
 let returned = 0
 
 /**
@@ -139,7 +142,6 @@ let returned = 0
  * reader made away from it.
  */
 function armFollow() {
-  escaped = 0
   returned = 0
   pinned.value = true
 }
@@ -147,6 +149,39 @@ function armFollow() {
 /** Stop following: the reader has taken the thread somewhere of their own. */
 function disarmFollow() {
   pinned.value = false
+}
+
+/**
+ * How long after an input that can scroll the thread the offset moving is still
+ * read as the reader's own doing: a wheel, a touch drag, a key, or a pointer held
+ * down — on the thread, on its scrollbar, or on anything that moves the view.
+ *
+ * A scroll event is not evidence of a reader. The browser moves the offset itself
+ * whenever the thread's extent changes under it: a row above the fold re-lays out
+ * shorter, the reply above the top edge is written over, an estimate becomes a
+ * real height, and Chrome's own scroll anchoring answers by pulling the offset
+ * back. Those arrive as scroll events exactly like the reader's, and one of them
+ * taken as "the reader has gone up the conversation" switches the follow off for
+ * the rest of the turn — no scroll of the thread's own can ever switch it back
+ * on, because the follow is what would have done the scrolling. That is a follow
+ * that stops on its own, in the middle of a reply, with nothing to point at:
+ * exactly the failure that came back after every previous fix.
+ *
+ * So the reader is what the input says, not what the offset says. The window is
+ * generous because inertia outlives the gesture: a touch fling keeps scrolling
+ * after the finger is up, and the thread has to keep recognizing it as theirs.
+ */
+const INTENT_MS = 400
+let intentAt = -Infinity
+let pressing = false
+
+function noteIntent() {
+  intentAt = performance.now()
+}
+
+/** Whether the thread moving right now is the reader's doing. */
+function readingNow() {
+  return pressing || performance.now() - intentAt <= INTENT_MS
 }
 
 /**
@@ -345,19 +380,32 @@ function onScroll() {
   // the reader returning, and re-pinning on it would drag a long conversation to
   // its end as soon as the messages came back.
   if (loading.value) return
+  const distance = el.scrollHeight - top - el.clientHeight
+  // An offset that moved with no input behind it is the thread's own geometry —
+  // a row above re-laid out, an estimate becoming real, the anchoring answer to
+  // either — not the reader. It says nothing about the follow: leave the state
+  // alone and, while following, put the end back under them now rather than
+  // waiting for the next growth to do it.
+  if (!readingNow()) {
+    // Left at the end by the geometry, the follow belongs on: that is where a
+    // conversation continues, and being at the end of it is not reading back.
+    if (distance <= BOTTOM_EPSILON) armFollow()
+    else pinToBottom()
+    remember()
+    return
+  }
   // The reader's own travel, up or down. Content growth moves the end of the
   // thread, not the offset the reader is at, so a difference in the offset is
   // what they did rather than what the reply did.
-  if (moved < -0.5) escaped -= moved
+  if (moved < -0.5) returned = 0
   else if (moved > 0.5 && !pinned.value) returned += moved
   // Any scroll of the reader's own that leaves the bottom detaches immediately,
   // so even a small scroll-up during streaming sticks instead of being pulled
-  // back. Going the other way, a reader who has come back down half of the way
-  // they went up, and is inside the last screenful, is asking for the live end:
-  // follow again, and let the follow carry them there as the reply grows. The
-  // scroll itself does not take them: writing the end under their hand is the
-  // jump they did not ask for, and in a thread at rest nothing would follow it
-  // anyway.
+  // back. Going the other way, a reader who comes back down deliberately, inside
+  // the last screenful, is asking for the live end: follow again, and let the
+  // follow carry them there as the reply grows. The scroll itself does not take
+  // them: writing the end under their hand is the jump they did not ask for, and
+  // in a thread at rest nothing would follow it anyway.
   //
   // Only while a turn is writing, though, because that is the only time the end
   // moves away from them and so the only time stopping short of it needs
@@ -365,10 +413,8 @@ function onScroll() {
   // reach it themselves; resuming the follow on the way there would take the
   // next growth — a folded turn opened, an image settling — as a reason to drag
   // them past what they were reading.
-  const distance = el.scrollHeight - top - el.clientHeight
   const band = el.clientHeight * RETURN_SCREENS
-  const coming = returned >= Math.max(escaped / 2, BOTTOM_EPSILON)
-  const returning = down && isBusy.value && coming && distance <= band
+  const returning = down && isBusy.value && returned >= RETURN_RUN && distance <= band
   if (distance <= BOTTOM_EPSILON || returning) armFollow()
   else disarmFollow()
   remember()
@@ -413,6 +459,10 @@ function takenByPart(path: EventTarget[], deltaY: number): boolean {
 function onWheel(event: WheelEvent) {
   const el = viewport.value
   if (!el) return
+  // The gesture is the reader's whatever the wheel ends up moving, and the scroll
+  // it raises arrives a moment later: say so before the offset moves, so the
+  // follow reads the move as theirs even when it is a child that took it.
+  noteIntent()
   if (event.deltaY < 0) {
     if (!takenByPart(event.composedPath(), event.deltaY)) detach()
     return
@@ -425,12 +475,39 @@ function onWheel(event: WheelEvent) {
 
 function onTouchStart(event: TouchEvent) {
   touchY = event.touches[0]?.clientY ?? 0
+  noteIntent()
 }
 
 function onTouchMove(event: TouchEvent) {
+  noteIntent()
   // A finger moving down scrolls toward the start, and says as little about
   // leaving the end as a wheel does when a part of a message takes it.
   if ((event.touches[0]?.clientY ?? 0) > touchY + 4 && !takenByPart(event.composedPath(), -1)) detach()
+}
+
+/**
+ * The inputs that scroll the thread without passing through its wheel or touch
+ * handlers: a key, the scrollbar, a jump the reader asked for somewhere else in
+ * the window — a tick on the scrollbar, a hit in the find bar.
+ *
+ * On the window rather than on the thread because a pointer on the scrollbar
+ * belongs to the thread's own furniture, and a jump is usually a click on
+ * something that is not in the thread at all. `pressing` is the long form of the
+ * same thing: while a button is held the thread may be dragged for as long as the
+ * reader likes, and the drag's scroll events have to keep counting as theirs.
+ */
+function onPress() {
+  pressing = true
+  noteIntent()
+}
+
+function onRelease() {
+  pressing = false
+  noteIntent()
+}
+
+function onBlur() {
+  pressing = false
 }
 
 /** Put the end of the conversation at the bottom edge, if the reader is there. */
@@ -491,9 +568,6 @@ async function restoreScroll() {
     el.scrollTop += row.getBoundingClientRect().top - edge - place.anchor.offset
   }
   lastTop = el.scrollTop
-  // Put back this far up the conversation, the reader has that much to come back
-  // before a scroll toward the end counts as a return.
-  escaped = el.scrollHeight - el.scrollTop - el.clientHeight
   returned = 0
 }
 
@@ -534,6 +608,11 @@ onBeforeUnmount(() => {
   remember()
   follower?.disconnect()
   follower = null
+  window.removeEventListener("pointerdown", onPress, true)
+  window.removeEventListener("pointerup", onRelease, true)
+  window.removeEventListener("pointercancel", onRelease, true)
+  window.removeEventListener("keydown", noteIntent, true)
+  window.removeEventListener("blur", onBlur)
 })
 
 watch(loading, (value) => {
@@ -580,7 +659,6 @@ watch(
     opened.value = new Set(place?.opened ?? [])
     followed = null
     lastTop = 0
-    escaped = 0
     returned = 0
   },
   { flush: "post" },
@@ -608,6 +686,13 @@ watch(
  * content that takes a moment to lay out, such as images and highlighted code.
  */
 onMounted(() => {
+  // Capture, so a press a part of the thread stops from bubbling is still seen,
+  // and so the window's own listeners cannot be left behind by a `stopPropagation`.
+  window.addEventListener("pointerdown", onPress, true)
+  window.addEventListener("pointerup", onRelease, true)
+  window.addEventListener("pointercancel", onRelease, true)
+  window.addEventListener("keydown", noteIntent, true)
+  window.addEventListener("blur", onBlur)
   const place = currentSessionID.value ? places.get(currentSessionID.value) : undefined
   if (!place || place.pinned) armFollow()
   else disarmFollow()
