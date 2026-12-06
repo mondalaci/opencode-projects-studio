@@ -274,7 +274,7 @@ function baseCost(model: ModelInfo): ModelCost | undefined {
 
 function isFree(model: ModelInfo): boolean {
   const cost = baseCost(model)
-  return cost ? !cost.input && !cost.output : false
+  return cost ? !cost.input && !cost.output && !isRouter(model) : false
 }
 
 /**
@@ -285,7 +285,19 @@ function isFree(model: ModelInfo): boolean {
  * that flatten "no price" into zero rates make them look free; this keeps the two apart.
  */
 function isUnpriced(model: ModelInfo): boolean {
-  return baseCost(model) === undefined
+  const cost = baseCost(model)
+  return !cost || (!cost.input && !cost.output && isRouter(model))
+}
+
+/**
+ * The provider's own aggregate rather than a vendor's model: an id that starts with the
+ * provider's own name (`openrouter/fusion`, `orcarouter/fusion-mini`) forwards to models the
+ * catalog prices individually, so its own entry says nothing about what a call costs.
+ */
+function isRouter(model: ModelInfo): boolean {
+  // `openrouter/free` is the one exception: a router that may only pick zero-cost models.
+  if (/(?:^|\/)free$/.test(model.id)) return false
+  return model.id.startsWith(`${model.providerID}/`)
 }
 
 /** Compact USD-per-1M-token price: `$3/$15`. */
