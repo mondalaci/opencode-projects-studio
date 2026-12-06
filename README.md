@@ -209,12 +209,15 @@ the words — which is what a code-heavy conversation is actually made of — an
 sqlite-vec over local embeddings of the same text, which finds the thread when
 the question was asked with different words than the answer used. Their
 conversation rankings are fused by reciprocal rank, so agreement between the two
-outranks a strong showing in either alone. The main process opens, keeps current
-and queries the index (`electron/search-service.cjs`, loopback
-`127.0.0.1:27184`), and the renderer reaches it under `/search-api` on its own
-origin — Vite forwards that path in development, and the packaged app's static
-server does the same. Nothing has to be installed or started separately. When
-the index cannot be opened the view falls back to the server's own title search,
+outranks a strong showing in either alone. The index (`electron/search-service.cjs`,
+loopback `127.0.0.1:27184`) is served from an Electron utility process of its own
+(`search-host.cjs`), not from the main process: building and keeping it reads and
+writes tens of thousands of messages, and that work must never compete with the
+window for the thread that draws it. The window does not wait for it either.
+The renderer reaches it under `/search-api` on its own origin — Vite forwards
+that path in development, and the packaged app's static server does the same.
+Nothing has to be installed or started separately. When the index cannot be
+opened the view falls back to the server's own title search,
 and its header says which one answered ("Hybrid search", "Content search" or
 "Fallback · titles"). The scope chip beside the field chooses whether the search
 covers the open project only (the default, matching the sidebar) or every
@@ -297,8 +300,8 @@ electron/
   runtime-config.cjs Read/write of opencode-projects-studio.json (hideProjects)
   static-server.cjs  Loopback static server for the production build, which
                      also forwards /photos-api and /search-api
-  search-service.cjs Hybrid conversation search (FTS5/BM25 + sqlite-vec), run
-                     in this process
+  search-host.cjs    The search service's own process, forked by main
+  search-service.cjs Hybrid conversation search (FTS5/BM25 + sqlite-vec)
   search-embeddings.cjs  Lifetime of the embedding worker, its queue and its
                      failure policy
   search-embed-worker.mjs The model itself, on its own thread

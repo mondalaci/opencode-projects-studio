@@ -19,7 +19,6 @@ const { createNotifier, raiseWindow } = require("./notifications.cjs")
 const { startStaticServer } = require("./static-server.cjs")
 const { createStatusServer, isSessionID } = require("./status-server.cjs")
 const photosBroker = require("./photos-broker.cjs")
-const searchService = require("./search-service.cjs")
 
 // With ELECTRON_RUN_AS_NODE=1 in the environment the Electron binary behaves as
 // plain Node and `require("electron")` hands back a path string instead of the
@@ -32,7 +31,14 @@ if (!electron?.app) {
   process.exit(1)
 }
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, screen, shell } = electron
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, screen, shell, utilityProcess } =
+  electron
+
+/**
+ * Where the conversation-search service listens. It runs in its own process
+ * (`search-host.cjs`), so this is only the address the renderer is proxied to.
+ */
+const SEARCH_PORT = Number(process.env.SEARCH_PORT || 27184)
 
 const ROOT = path.join(__dirname, "..")
 const DIST = path.join(ROOT, "dist")
@@ -63,6 +69,9 @@ const DEFAULT_HEIGHT = 940
 
 /** The desktop notifier, once the app is ready. */
 let notifier = null
+
+/** The conversation-search service's process, once it has been forked. */
+let searchHost = null
 
 /**
  * The endpoint the web chat app reports to (and the launcher hands new
@@ -554,27 +563,31 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
       console.warn(`[photos] broker not started: ${detail}`)
     }
 
-    // Conversation content search: the FTS5 index over opencode's own database,
-    // once a separate pm2-managed Bun service. It is now part of the app, so
-    // the index exists for exactly as long as the window can ask for it. The
-    // index is derived data kept in the app's own data directory; the source
-    // database is the one opencode itself uses.
+    // Conversation content search: the hybrid index over opencode's own
+    // database, in a process of its own. Building and keeping that index —
+    // tens of thousands of messages read, parsed, embedded and written — must
+    // never compete with the window for the thread that draws it, and a
+    // utility process is the isolation the main process cannot give itself.
+    // The window does not wait for it: search is a feature that comes up
+    // underneath, and the page says when it has.
     try {
-      await searchService.start({
-        dbFile: process.env.SEARCH_DB || path.join(app.getPath("userData"), "search.db"),
-        // The opencode database this app already resolves for its own queries
-        // (OPENCODE_DB and channel builds included); SEARCH_SOURCES still wins
-        // when it is set, since the service falls back to it.
-        sources: process.env.SEARCH_SOURCES
-          ? undefined
-          : [{ name: "opencode", path: opencodeDb.databaseFile() }],
+      searchHost = utilityProcess.fork(path.join(__dirname, "search-host.cjs"), [], {
+        env: {
+          ...process.env,
+          SEARCH_DB: process.env.SEARCH_DB || path.join(app.getPath("userData"), "search.db"),
+          // The opencode database this app already resolves for its own queries
+          // (OPENCODE_DB and channel builds included); SEARCH_SOURCES still wins
+          // when it is set.
+          SEARCH_SOURCES: process.env.SEARCH_SOURCES || `opencode=${opencodeDb.databaseFile()}`,
+        },
+        stdio: "inherit",
+      })
+      searchHost.on("exit", (code) => {
+        if (code) console.warn(`[search] host exited with code ${code}`)
+        searchHost = null
       })
     } catch (error) {
-      const detail =
-        error?.code === "EADDRINUSE"
-          ? `port ${searchService.PORT} is already in use; search will use whatever answers there`
-          : (error?.message ?? error)
-      console.warn(`[search] service not started: ${detail}`)
+      console.warn(`[search] host not started: ${error?.message ?? error}`)
     }
 
     let url = DEV_URL
@@ -586,7 +599,7 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
       }
       const port = await startStaticServer(DIST, undefined, {
         "/photos-api": `http://127.0.0.1:${process.env.PHOTOS_BROKER_PORT || 4174}`,
-        "/search-api": `http://127.0.0.1:${searchService.PORT}`,
+        "/search-api": `http://127.0.0.1:${SEARCH_PORT}`,
       })
       url = `http://127.0.0.1:${port}/`
     }
@@ -632,6 +645,7 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
     statusServer?.stop()
     statusServer = null
     void photosBroker.stop()
-    void searchService.stop()
+    searchHost?.kill()
+    searchHost = null
   })
 }
