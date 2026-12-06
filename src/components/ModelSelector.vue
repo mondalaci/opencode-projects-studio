@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ShortcutBadge from "./ShortcutBadge.vue"
-import { computed, nextTick, ref, watch } from "vue"
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue"
 import {
   ComboboxAnchor,
   ComboboxContent,
@@ -8,7 +8,6 @@ import {
   ComboboxGroup,
   ComboboxInput,
   ComboboxItem,
-  ComboboxItemIndicator,
   ComboboxLabel,
   ComboboxPortal,
   ComboboxRoot,
@@ -84,11 +83,15 @@ function selectDisplayValue() {
 
 watch(open, async (value) => {
   if (value) {
+    rowBudget.value = INITIAL_ROWS
     await nextTick()
     const node = inputNode()
     node?.focus()
     if (!query.value) node?.select()
+    fillRest()
   } else {
+    stopFill()
+    rowBudget.value = INITIAL_ROWS
     query.value = ""
     modelProviderFilter.value = null
   }
@@ -197,6 +200,57 @@ const visibleGroups = computed(() => {
 
 const totalMatches = computed(() => filteredGroups.value.reduce((total, group) => total + group.models.length, 0))
 const resultCount = computed(() => visibleGroups.value.reduce((total, group) => total + group.models.length, 0))
+
+/**
+ * Rows are mounted in chunks: the first screenful at once so the menu opens in
+ * a frame, the rest over the following frames. A gateway catalogue runs to
+ * hundreds of models, and each Reka option costs a few tenths of a millisecond
+ * to mount, so rendering all of them under the opening click blocked the menu
+ * for hundreds of milliseconds. The chunks are below the fold, so nothing moves.
+ */
+const INITIAL_ROWS = 40
+const FILL_CHUNK = 60
+const rowBudget = ref(INITIAL_ROWS)
+let fillHandle: number | null = null
+
+const rowTotal = computed(() => visibleGroups.value.reduce((total, group) => total + group.models.length, 0))
+
+/** `visibleGroups`, cut short to the rows mounted so far. */
+const renderGroups = computed(() => {
+  let remaining = rowBudget.value
+  const out: typeof visibleGroups.value = []
+  for (const group of visibleGroups.value) {
+    if (remaining <= 0) break
+    const models = group.models.slice(0, remaining)
+    remaining -= models.length
+    out.push({ ...group, models })
+  }
+  return out
+})
+
+function stopFill() {
+  if (fillHandle !== null) cancelAnimationFrame(fillHandle)
+  fillHandle = null
+}
+
+function fillRest() {
+  stopFill()
+  const step = () => {
+    fillHandle = null
+    if (rowBudget.value >= rowTotal.value) return
+    rowBudget.value = Math.min(rowTotal.value, rowBudget.value + FILL_CHUNK)
+    fillHandle = requestAnimationFrame(step)
+  }
+  if (rowBudget.value < rowTotal.value) fillHandle = requestAnimationFrame(step)
+}
+
+// Switching "All" on grows the list long after the initial fill stopped; the
+// extra rows have to be mounted too.
+watch(rowTotal, (total) => {
+  if (open.value && rowBudget.value < total) fillRest()
+})
+
+onBeforeUnmount(stopFill)
 
 function isSelected(model: ModelInfo) {
   return selectedModel.value?.providerID === model.providerID && selectedModel.value?.id === model.id
@@ -318,7 +372,7 @@ function costColor(model: ModelInfo): string | undefined {
         <ComboboxViewport class="opencode-model-viewport">
           <ScrollAreaRoot class="opencode-model-scroll-root" type="auto">
             <ScrollAreaViewport class="opencode-model-scroll">
-              <ComboboxGroup v-for="group in visibleGroups" :key="group.providerID" class="opencode-model-group">
+              <ComboboxGroup v-for="group in renderGroups" :key="group.providerID" class="opencode-model-group">
                 <ComboboxLabel class="opencode-model-group-head">
                   <span>{{ group.providerName }}</span>
                   <span v-if="group.connected" class="opencode-model-dot" title="Connected"></span>
@@ -354,7 +408,11 @@ function costColor(model: ModelInfo): string | undefined {
                   <span class="opencode-model-badges">
                     <span v-if="(model.variants?.length ?? 0) > 0" class="opencode-model-tag is-reasoning">variants</span>
                   </span>
-                  <ComboboxItemIndicator class="opencode-model-check"><Check :size="15" /></ComboboxItemIndicator>
+                  <!-- A conditional span, not ComboboxItemIndicator: Reka's
+                       indicator mounts a Presence with its own immediate watcher
+                       for every row, which dominated the cost of opening a large
+                       catalogue. -->
+                  <span v-if="isSelected(model)" class="opencode-model-check" aria-hidden="true"><Check :size="15" /></span>
                 </ComboboxItem>
               </ComboboxGroup>
               <ComboboxEmpty class="opencode-model-empty">
