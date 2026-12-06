@@ -26,10 +26,13 @@
  * and the text and tool errors inside `content[]` for assistant messages.
  *
  * Sync strategy (per source):
- *   - initial backfill of all searchable messages, in pages so the main process
- *     keeps answering while it runs
- *   - `max(session_message.time_updated)` as a cheap cross-process change
- *     detector; when it advances, index messages newer than the stored watermark
+ *   - a first pass in source rowid order, a page at a time. `session_message`
+ *     has no index on `time_updated`, so ordering by it would scan and sort the
+ *     whole table — and extract the JSON of every message — on every page; the
+ *     primary-key cursor touches each row exactly once and costs nothing
+ *   - afterwards `max(session_message.time_updated)` is the cheap change
+ *     detector; when it advances, the messages newer than the stored watermark
+ *     are indexed
  *   - a periodic reconcile against `session_v2` drops rows whose conversation
  *     no longer exists, so a deletion is reflected in search rather than
  *     lingering in the index forever
@@ -119,21 +122,34 @@ const EMBED_RETRY_MS = 15_000
  * The text to index for one `session_message` row. User messages carry `text`;
  * assistant messages carry `content[]` parts, of which the text parts and any
  * tool error messages are searchable. Reasoning is deliberately excluded.
+ *
+ * This runs in JavaScript rather than as a SQL expression over `json_each`: the
+ * same expression in a paged `SELECT` list silently returned an empty string
+ * for assistant replies whose `content[]` opens with a reasoning part — some
+ * six thousand messages that then never entered the index.
  */
-const TEXT_SQL = `CASE m.type
-    WHEN 'user' THEN coalesce(json_extract(m.data, '$.text'), '')
-    WHEN 'assistant' THEN trim(
-      coalesce((SELECT group_concat(json_extract(j.value, '$.text'), ' ')
-                FROM json_each(m.data, '$.content') j
-                WHERE json_extract(j.value, '$.type') = 'text'), '') || ' ' ||
-      coalesce((SELECT group_concat(
-                  coalesce(json_extract(j.value, '$.state.error.message'), json_extract(j.value, '$.state.error')), ' ')
-                FROM json_each(m.data, '$.content') j
-                WHERE json_extract(j.value, '$.type') = 'tool'
-                  AND json_extract(j.value, '$.state.status') = 'error'), '')
-    )
-    ELSE ''
-  END`
+function messageText(type, json) {
+  if (typeof json !== "string" || json.length === 0) return ""
+  let data
+  try {
+    data = JSON.parse(json)
+  } catch {
+    return ""
+  }
+  if (type === "user") return typeof data?.text === "string" ? data.text : ""
+  if (type !== "assistant") return ""
+  const parts = []
+  for (const part of Array.isArray(data?.content) ? data.content : []) {
+    if (part?.type === "text" && typeof part.text === "string") {
+      parts.push(part.text)
+    } else if (part?.type === "tool" && part?.state?.status === "error") {
+      const error = part.state.error
+      const message = error && typeof error === "object" ? error.message : error
+      if (typeof message === "string") parts.push(message)
+    }
+  }
+  return parts.join(" ").trim()
+}
 
 /** `name=path` pairs; `options.sources` wins, then the environment. */
 function parseSources(options = {}) {
@@ -237,12 +253,24 @@ function openIndex(file, options = {}) {
     CREATE TABLE IF NOT EXISTS source_state (
       name TEXT PRIMARY KEY,
       db_path TEXT,
-      watermark INTEGER
+      watermark INTEGER,
+      -- Where the first pass stopped, and whether it ever finished. The index
+      -- survives a schema change of its own, so these are added to an existing
+      -- table rather than forcing a rebuild of the vectors.
+      cursor INTEGER,
+      backfilled INTEGER NOT NULL DEFAULT 0
     );
     -- The conversations the last reconcile saw in the source, so a deleted one
     -- can be subtracted rather than searched for.
     CREATE TABLE IF NOT EXISTS live_sessions (id TEXT PRIMARY KEY);
   `)
+
+  // An index built before the rowid cursor existed gets the columns added in
+  // place: a rebuild would throw away the vectors for no reason.
+  const stateColumns = db.prepare("PRAGMA table_info(source_state)").all().map((column) => column.name)
+  if (!stateColumns.includes("cursor")) db.exec("ALTER TABLE source_state ADD COLUMN cursor INTEGER")
+  if (!stateColumns.includes("backfilled"))
+    db.exec("ALTER TABLE source_state ADD COLUMN backfilled INTEGER NOT NULL DEFAULT 0")
 
   // The vector table must exist before the triggers below name it, so it is
   // created from the stored (or assumed) dimension and rebuilt if the model
@@ -320,9 +348,7 @@ function withSource(source, fn) {
   }
 }
 
-const getWatermark = (source) => statements.watermark.get(source)?.watermark ?? 0
-
-const setWatermark = (source, dbPath, value) => statements.setWatermark.run(source, dbPath, value)
+const getWatermark = (source) => statements.state.get(source)?.watermark ?? 0
 
 /** Newest message timestamp in a source db — the sync change signal. */
 function newestMessageUpdated(db) {
@@ -355,54 +381,96 @@ let server = null
  * Returns true when the source has more pages to index.
  */
 function syncStep(source) {
+  const startedAt = Date.now()
   return withSource(source, (db) => {
+    const state = statements.state.get(source.name)
+    const watermark = state?.watermark ?? 0
+    const cursor = state?.cursor ?? 0
+    const backfilled = Boolean(state?.backfilled)
+
+    if (!backfilled) {
+      // First pass: walk the source in rowid order. A brand-new source starts
+      // its watermark here, so anything edited from this moment on is the
+      // incremental pass's business.
+      const start = state ? watermark : newestMessageUpdated(db)
+      const rows = db
+        .prepare(
+          `SELECT m.rowid AS rowid, m.id AS message_id, m.session_id AS session_id,
+                  m.type AS type, m.time_updated AS updated, m.data AS data
+           FROM session_message m
+           WHERE m.rowid > ? AND m.type IN ('user', 'assistant')
+           ORDER BY m.rowid
+           LIMIT ${PAGE}`,
+        )
+        .all(cursor)
+
+      const more = rows.length === PAGE
+      if (rows.length) storeRows(source, rows)
+      const last = rows.length ? rows[rows.length - 1].rowid : cursor
+      statements.setState.run(source.name, source.path, start, last, more ? 0 : 1)
+      lastSync[source.name] = { phase: "backfill", cursor: last, indexed: rows.length, took: Date.now() - startedAt }
+      if (rows.length) console.log(`[search] ${source.name}: backfilled to row ${last} (${rows.length} rows)`)
+      return more
+    }
+
     const newest = newestMessageUpdated(db)
-    const watermark = getWatermark(source.name)
     if (newest <= watermark) return false
 
     const rows = db
       .prepare(
-        `SELECT m.id AS message_id, m.session_id AS session_id, m.time_updated AS updated,
-                ${TEXT_SQL} AS text
+        `SELECT m.id AS message_id, m.session_id AS session_id, m.type AS type,
+                m.time_updated AS updated, m.data AS data
          FROM session_message m
-         WHERE m.type IN ('user', 'assistant') AND m.time_updated > ? AND length(${TEXT_SQL}) > 0
+         WHERE m.type IN ('user', 'assistant') AND m.time_updated > ?
          ORDER BY m.time_updated, m.id
          LIMIT ${PAGE}`,
       )
       .all(watermark)
 
-    if (rows.length === 0) {
-      // Only non-indexable messages (system, idle, switches) remain. Advance
-      // past them too, so the scan window never grows.
-      setWatermark(source.name, source.path, newest)
-      lastSync[source.name] = { watermark, newest, indexed: 0, next: newest }
-      return false
-    }
+    if (rows.length) storeRows(source, rows)
 
-    index.exec("BEGIN IMMEDIATE")
-    try {
-      for (const row of rows) {
-        statements.upsert.run(source.name, row.message_id, row.session_id, row.updated, row.text)
-      }
-      index.exec("COMMIT")
-    } catch (error) {
-      try {
-        index.exec("ROLLBACK")
-      } catch {
-        /* the transaction is already gone */
-      }
-      throw error
-    }
-
-    const next = rows[rows.length - 1].updated
+    const next = rows.length ? rows[rows.length - 1].updated : newest
     // A short page is the last one: rows written during the pass are > newest
     // and caught by the next poll.
     const more = rows.length === PAGE
-    setWatermark(source.name, source.path, more ? next : Math.max(next, newest))
-    lastSync[source.name] = { watermark, newest, indexed: rows.length, next }
-    console.log(`[search] ${source.name}: indexed ${rows.length} messages (watermark ${next})`)
+    statements.setState.run(source.name, source.path, more ? next : Math.max(next, newest), cursor, 1)
+    lastSync[source.name] = {
+      phase: "incremental",
+      watermark,
+      newest,
+      indexed: rows.length,
+      next,
+      took: Date.now() - startedAt,
+    }
+    if (rows.length) console.log(`[search] ${source.name}: indexed ${rows.length} messages (watermark ${next})`)
     return more
   })
+}
+
+/**
+ * Write a page of source rows into the index.
+ *
+ * Messages whose searchable text is empty — a tool-only reply, an idle marker —
+ * are skipped here rather than excluded by the source query: asking SQLite for
+ * `length(text) > 0` would make it extract the JSON of every row in the table
+ * before it could apply the limit, which is what made a rebuild take minutes.
+ */function storeRows(source, rows) {
+  index.exec("BEGIN IMMEDIATE")
+  try {
+    for (const row of rows) {
+      const text = messageText(row.type, row.data)
+      if (!text) continue
+      statements.upsert.run(source.name, row.message_id, row.session_id, row.updated, text)
+    }
+    index.exec("COMMIT")
+  } catch (error) {
+    try {
+      index.exec("ROLLBACK")
+    } catch {
+      /* the transaction is already gone */
+    }
+    throw error
+  }
 }
 
 /** Queue a sync pass for every source; the pump does the work a page at a time. */
@@ -1003,10 +1071,12 @@ async function handle(request, response) {
 function prepare() {
   const hasVectors = Boolean(vectorDims)
   statements = {
-    watermark: index.prepare("SELECT watermark FROM source_state WHERE name = ?"),
-    setWatermark: index.prepare(
-      `INSERT INTO source_state(name, db_path, watermark) VALUES(?, ?, ?)
-       ON CONFLICT(name) DO UPDATE SET db_path = excluded.db_path, watermark = excluded.watermark`,
+    state: index.prepare("SELECT watermark, cursor, backfilled FROM source_state WHERE name = ?"),
+    setState: index.prepare(
+      `INSERT INTO source_state(name, db_path, watermark, cursor, backfilled) VALUES(?, ?, ?, ?, ?)
+       ON CONFLICT(name) DO UPDATE SET
+         db_path = excluded.db_path, watermark = excluded.watermark,
+         cursor = excluded.cursor, backfilled = excluded.backfilled`,
     ),
     upsert: index.prepare(
       `INSERT INTO messages(source, message_id, session_id, updated, text) VALUES (?, ?, ?, ?, ?)
@@ -1088,9 +1158,6 @@ async function start(options = {}) {
       const onListening = () => {
         server.off("error", onError)
         listening = true
-        // A carried-over index may hold conversations deleted while the app was
-        // closed; the first reconcile is a full sweep and clears them.
-        pruneAll()
         pollTimer = setInterval(() => {
           polls++
           queueSync()
@@ -1106,6 +1173,11 @@ async function start(options = {}) {
         )
         console.log(`[search] index: ${dbFile}`)
         resolve(server.address().port)
+        // A carried-over index may hold conversations deleted while the app was
+        // closed; the first reconcile is a full sweep and clears them. It runs
+        // after the window is told the service is up: nothing on screen waits
+        // for it, and it is the only step that touches every conversation.
+        setImmediate(() => pruneAll())
       }
       server.once("error", onError)
       server.once("listening", onListening)
