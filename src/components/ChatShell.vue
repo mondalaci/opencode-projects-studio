@@ -203,6 +203,15 @@ const contextTitle = computed(() =>
     ? `${contextTokens.value.toLocaleString()} tokens (${contextPercent.value}% of context)`
     : `${contextTokens.value.toLocaleString()} tokens`,
 )
+// The header's context readout: the conversation's own token count, with the
+// share of the model's window beside it when that window is known. The count
+// leads because it is the figure being read; the percentage stays as the glance
+// that says whether the window is filling up.
+const contextLabel = computed(() => {
+  if (!contextTokens.value) return "—"
+  const count = `${formatTokens(contextTokens.value)} tok`
+  return contextLimit.value ? `${count} (${contextPercent.value}%)` : count
+})
 
 /**
  * Generation speed of that same last reply: the tokens the model produced over
@@ -466,7 +475,7 @@ onBeforeUnmount(() => {
             <span class="stat" :title="costTitle">{{ formatCost(sessionCost) }}</span>
             <span class="stat-divider">·</span>
             <span class="stat" :class="{ warn: contextPercent >= 80 }" :title="contextTitle">
-              {{ contextLimit ? `${contextPercent}%` : "—" }}
+              {{ contextLabel }}
             </span>
             <span class="stat-divider">·</span>
             <span class="stat" :title="tokensPerSecondTitle">{{ formatTokensPerSecond(tokensPerSecond) }}</span>
