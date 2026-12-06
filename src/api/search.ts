@@ -63,6 +63,8 @@ export interface SearchHealth {
   /** Conversations known for the configured source. */
   sessions: number
   sources: SearchSourceHealth[]
+  /** How much of the corpus has a vector, when the service reports it. */
+  vector?: VectorState
 }
 
 export interface SessionPage {
@@ -144,10 +146,14 @@ export function createSearchClient(options: SearchClientOptions) {
   /** Health of the service, narrowed to the configured source. */
   async function searchHealth(timeout = 1500): Promise<SearchHealth | null> {
     try {
-      const data = await request<{ ok: boolean; sources?: SearchSourceHealth[] }>("/health", {}, timeout)
+      const data = await request<{ ok: boolean; sources?: SearchSourceHealth[]; vector?: VectorState }>(
+        "/health",
+        {},
+        timeout,
+      )
       const sources = data.sources ?? []
       const mine = source ? sources.find((entry) => entry.name === source) : sources[0]
-      return { ok: data.ok, parts: mine?.parts ?? 0, sessions: mine?.sessions ?? 0, sources }
+      return { ok: data.ok, parts: mine?.parts ?? 0, sessions: mine?.sessions ?? 0, sources, vector: data.vector }
     } catch {
       return null
     }

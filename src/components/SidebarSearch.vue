@@ -213,7 +213,8 @@ onMounted(() => {
   window.addEventListener("keydown", onWindowKeydown)
   void searchHealth().then(async (health) => {
     if (health) {
-      mode.value = "content"
+      mode.value = health.vector?.ready ? "hybrid" : "content"
+      vector.value = health.vector ?? null
       total.value = await scopedTotal()
     } else {
       mode.value = "fallback"
