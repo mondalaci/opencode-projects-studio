@@ -1,14 +1,18 @@
 /**
- * Conversation content search: the client for the FTS5/BM25 index the Electron
+ * Conversation content search: the client for the hybrid index the Electron
  * main process keeps over opencode's own database (`electron/search-service.cjs`).
  *
- * The engine used to be a standalone `opencode-search` service shared with
- * other clients; it now runs inside the Studio, and the renderer reaches it
- * through its own origin under `/search-api` (proxied by Vite in development
- * and by the static server in a packaged run). The stored URL is still honoured,
- * so a browser page can point at another instance, but nothing has to be
- * configured for search to work.
+ * Two retrievers answer one question: FTS5/BM25 over the message words and
+ * sqlite-vec over local embeddings of the same text. `hybrid` fuses their
+ * rankings; `keyword` and `vector` ask for one alone. The engine used to be a
+ * standalone `opencode-search` service shared with other clients; it now runs
+ * inside the Studio, and the renderer reaches it through its own origin under
+ * `/search-api` (proxied by Vite in development and by the static server in a
+ * packaged run). The stored URL is still honoured, so a browser page can point
+ * at another instance, but nothing has to be configured for search to work.
  */
+
+export type SearchMode = "hybrid" | "keyword" | "vector"
 
 export interface ContentHit {
   /** Source the hit came from, when the service reports it. */
@@ -17,8 +21,31 @@ export interface ContentHit {
   title: string
   directory: string
   updated: number
+  /** The ranking score of the retriever that answered: BM25 (negative), a
+   *  cosine distance (lower is closer) or a fused rank score (higher is better). */
   score?: number
+  /** The lexical retriever's score, when it contributed to this hit. */
+  bm25?: number
+  /** The embedding retriever's distance, when it contributed to this hit. */
+  distance?: number
   snippet?: string
+}
+
+/** How much of the corpus has a vector yet. */
+export interface VectorState {
+  ready: boolean
+  indexed: number
+  pending: number
+  model?: string
+  dims?: number
+  error?: string | null
+}
+
+export interface SearchAnswer {
+  /** The retriever that actually ran; a hybrid request degrades to keyword. */
+  mode: SearchMode
+  results: ContentHit[]
+  vector?: VectorState
 }
 
 export interface SearchSourceHealth {
@@ -100,9 +127,18 @@ export function createSearchClient(options: SearchClientOptions) {
   }
 
   /** Query content search, optionally scoped to a project directory. */
-  async function searchContent(query: string, limit = 30, directory?: string): Promise<ContentHit[]> {
-    const data = await request<{ results?: ContentHit[] }>("/search", { q: query, limit, directory }, 3000)
-    return data.results ?? []
+  async function searchContent(
+    query: string,
+    limit = 30,
+    directory?: string,
+    mode: SearchMode = "hybrid",
+  ): Promise<SearchAnswer> {
+    const data = await request<{ mode?: SearchMode; results?: ContentHit[]; vector?: VectorState }>(
+      "/search",
+      { q: query, limit, directory, mode },
+      3000,
+    )
+    return { mode: data.mode ?? mode, results: data.results ?? [], vector: data.vector }
   }
 
   /** Health of the service, narrowed to the configured source. */

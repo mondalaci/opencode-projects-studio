@@ -45,7 +45,9 @@ const query = ref("")
 const hits = ref<Hit[]>([])
 const loading = ref(false)
 /** Which backend answered the last (or an initial probe) search. */
-const mode = ref<"unknown" | "content" | "fallback">("unknown")
+const mode = ref<"unknown" | "hybrid" | "content" | "fallback">("unknown")
+/** How much of the corpus has a vector, as the last answer reported it. */
+const vector = ref<{ ready: boolean; indexed: number; pending: number } | null>(null)
 /** Total conversations known to the search service. */
 const total = ref<number | null>(null)
 /** When true, the list shows every conversation instead of search results. */
@@ -119,10 +121,10 @@ async function run(raw: string) {
     } else {
       let done = false
       try {
-        const results = await searchContent(search, 30, scopedDirectory())
+        const answer = await searchContent(search, 30, scopedDirectory())
         if (seq !== requestSeq) return
         hits.value = byRecency(
-          results.map((hit) => ({
+          answer.results.map((hit) => ({
             id: hit.sessionID,
             title: hit.title || "Untitled",
             updated: hit.updated,
@@ -130,7 +132,10 @@ async function run(raw: string) {
             directory: hit.directory,
           })),
         )
-        mode.value = "content"
+        // The service says which retriever ran: a hybrid request that lost its
+        // vectors reports "keyword", and the header says so rather than lying.
+        mode.value = answer.mode === "hybrid" ? "hybrid" : "content"
+        vector.value = answer.vector ?? null
         done = true
       } catch {
         // Service offline: fall back to server title search below.
@@ -251,15 +256,29 @@ const scopeTitle = computed(() => {
 })
 
 const modeLabel = computed(() =>
-  mode.value === "content" ? "Content search" : mode.value === "fallback" ? "Fallback · titles" : "Checking…",
+  mode.value === "hybrid"
+    ? "Hybrid search"
+    : mode.value === "content"
+      ? "Content search"
+      : mode.value === "fallback"
+        ? "Fallback · titles"
+        : "Checking…",
 )
-const modeTitle = computed(() =>
-  mode.value === "content"
-    ? "Using the local content-search service (FTS5/BM25 over message text)"
-    : mode.value === "fallback"
-      ? "The content-search service is unreachable — matching conversation titles on the server"
-      : "Checking the local content-search service…",
-)
+const modeTitle = computed(() => {
+  if (mode.value === "hybrid")
+    return "BM25 over the message text fused with local embeddings of it — nothing leaves this machine"
+  if (mode.value === "content")
+    return "Matching message text with FTS5/BM25; the embedding index is still being built or is off"
+  if (mode.value === "fallback")
+    return "The content-search service is unreachable — matching conversation titles on the server"
+  return "Checking the local content-search service…"
+})
+/** The embedding backfill's progress, while there is one worth mentioning. */
+const vectorNote = computed(() => {
+  const state = vector.value
+  if (!state?.ready || state.pending === 0) return ""
+  return `${state.indexed.toLocaleString()} embedded, ${state.pending.toLocaleString()} to go`
+})
 
 async function open(hit: Hit) {
   // Keep the results open: the session loads in the main pane behind the
@@ -395,6 +414,7 @@ function onWindowKeydown(event: KeyboardEvent) {
 
     <footer class="search-foot">
       <span class="total">{{ total == null ? "—" : `${total.toLocaleString()} conversations` }}</span>
+      <span v-if="vectorNote" class="vector-note" :title="modeTitle">{{ vectorNote }}</span>
       <button class="browse" :disabled="loading || all" @click="showAll">List all</button>
     </footer>
   </div>
@@ -537,10 +557,13 @@ function onWindowKeydown(event: KeyboardEvent) {
   background: var(--text-faint);
 }
 .mode-dot.content {
-  background: #35c06a;
+  background: #d9a441;
 }
 .mode-dot.fallback {
   background: var(--accent);
+}
+.mode-dot.hybrid {
+  background: #35c06a;
 }
 .mode-label {
   flex: none;
@@ -550,10 +573,13 @@ function onWindowKeydown(event: KeyboardEvent) {
   color: var(--text-faint);
 }
 .mode-label.content {
-  color: #35c06a;
+  color: #d9a441;
 }
 .mode-label.fallback {
   color: var(--accent);
+}
+.mode-label.hybrid {
+  color: #35c06a;
 }
 .results {
   flex: 1;
@@ -657,6 +683,16 @@ function onWindowKeydown(event: KeyboardEvent) {
   font-size: 11.5px;
   padding: 3px 6px;
   border-radius: var(--radius-sm);
+}
+.vector-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
 }
 .browse:hover:not(:disabled) {
   background: var(--bg-hover);

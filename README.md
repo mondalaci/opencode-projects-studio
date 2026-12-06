@@ -203,22 +203,39 @@ opencode database (`~/.local/share/opencode/opencode.db`, or `$OPENCODE_DB`).
 list immediately; only other clients that cached it keep it until they reload.
 opencode's `global` placeholder project cannot be deleted.
 
-Conversation search (`Alt`+`F`) runs against an **FTS5/BM25 index of message
-text built into the app**. The main process opens, keeps current and queries it
-(`electron/search-service.cjs`, loopback `127.0.0.1:27184`), and the renderer
-reaches it under `/search-api` on its own origin — Vite forwards that path in
-development, and the packaged app's static server does the same. Nothing has to
-be installed or started separately. When the index cannot be opened the view
-falls back to the server's own title search, and its header says which one
-answered ("Content search" or "Fallback · titles"). The scope chip beside the
-field chooses whether the search covers the open project only (the default,
-matching the sidebar) or every project; the choice is remembered across
-restarts. Results from other projects name their project, and opening one
-switches to it. `Alt`+`F` opens the page; pressed again it focuses the field
-(selecting its text, like `Ctrl`+`F`), and pressed once more while the field
-has focus it flips the project scope. Opening a result carries the query into
-the conversation's own find bar (`Ctrl`+`F`), which lands on the first match —
-so the message that the result stood for is on screen, not buried mid-thread.
+Conversation search (`Alt`+`F`) runs against a **hybrid index of message text
+built into the app**. Two retrievers answer the same question: FTS5/BM25 over
+the words — which is what a code-heavy conversation is actually made of — and
+sqlite-vec over local embeddings of the same text, which finds the thread when
+the question was asked with different words than the answer used. Their
+conversation rankings are fused by reciprocal rank, so agreement between the two
+outranks a strong showing in either alone. The main process opens, keeps current
+and queries the index (`electron/search-service.cjs`, loopback
+`127.0.0.1:27184`), and the renderer reaches it under `/search-api` on its own
+origin — Vite forwards that path in development, and the packaged app's static
+server does the same. Nothing has to be installed or started separately. When
+the index cannot be opened the view falls back to the server's own title search,
+and its header says which one answered ("Hybrid search", "Content search" or
+"Fallback · titles"). The scope chip beside the field chooses whether the search
+covers the open project only (the default, matching the sidebar) or every
+project; the choice is remembered across restarts. Results from other projects
+name their project, and opening one switches to it. `Alt`+`F` opens the page;
+pressed again it focuses the field (selecting its text, like `Ctrl`+`F`), and
+pressed once more while the field has focus it flips the project scope. Opening
+a result carries the query into the conversation's own find bar (`Ctrl`+`F`),
+which lands on the first match — so the message that the result stood for is on
+screen, not buried mid-thread.
+
+The embeddings run on this machine, in a worker thread
+(`electron/search-embed-worker.mjs`), through onnxruntime and transformers.js.
+The model (`Xenova/bge-small-en-v1.5`, 384 dimensions) is fetched once from the
+Hugging Face hub and cached under
+`~/.cache/opencode-projects-studio/embeddings`; after that no query and no
+message ever leaves the machine. While the vector half is still being built —
+the first run has to embed the whole corpus, which takes a while at a few dozen
+messages a second — search answers from BM25 alone and the header says
+"Content search", with the remaining count in the footer. `SEARCH_EMBED=0`
+turns vectors off entirely.
 
 The index is derived data, kept in the app's data directory
 (`~/.config/OpenCode Projects Studio/search.db` on Linux) and rebuilt when its
@@ -227,9 +244,15 @@ The index is derived data, kept in the app's data directory
 conversations are never modified. The first backfill runs in the background a
 page of messages at a time, so the window stays usable while it catches up;
 afterwards each source's `max(session_message.time_updated)` is the change signal
-(one poll per second). Only root conversations are listed, archived ones are
-left out, and a result's snippet is the best-matching message of that
-conversation.
+(one poll per second), and a changed message is re-embedded rather than left with
+a stale vector. Only root conversations are listed, archived ones are left out,
+and a result's snippet is the best-matching message of that conversation.
+
+A deleted conversation leaves the source database but would leave no trace in the
+watermark, so a reconcile against `session_v2` runs every `SEARCH_PRUNE_MS`
+(a minute by default) and drops the rows — and their vectors — whose conversation
+no longer exists. The first reconcile of a process is a full sweep, which also
+clears conversations deleted while the app was closed.
 
 The engine and API are those of the standalone
 [`opencode-search`](https://github.com/mondalaci/opencode-search) service this app
@@ -241,15 +264,22 @@ over:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SEARCH_DB` | `userData/search.db` | The private FTS index |
+| `SEARCH_DB` | `userData/search.db` | The private index |
 | `SEARCH_SOURCES` | `opencode=~/.local/share/opencode/opencode.db` | Comma-separated `name=path` databases to index (read-only) |
 | `SEARCH_PORT` | `27184` | Loopback port |
 | `SEARCH_HOST` | `127.0.0.1` | Bind address |
 | `SEARCH_ORIGINS` | *(none)* | Extra `Access-Control-Allow-Origin` values (loopback is always allowed) |
 | `SEARCH_POLL_MS` | `1000` | Sync poll interval |
+| `SEARCH_PRUNE_MS` | `60000` | How often deleted conversations are dropped from the index |
+| `SEARCH_MODE` | `hybrid` | Default retrieval mode: `hybrid`, `keyword` or `vector` |
+| `SEARCH_EMBED` | *(on)* | `0` disables vectors; search stays lexical |
+| `SEARCH_EMBED_MODEL` | `Xenova/bge-small-en-v1.5` | Embedding model id, or a local directory |
+| `SEARCH_EMBED_CACHE` | `~/.cache/opencode-projects-studio/embeddings` | Where the model is cached |
+| `SEARCH_EMBED_THREADS` | `4` | Inference threads |
+| `SEARCH_EMBED_MAX_CHARS` | `1000` | Message text handed to the model |
 
 Its endpoints are the service's, bare or under the `/search-api` mount:
-`GET /health`, `GET /search?q=<terms>&source=<name>&limit=<1..50>&directory=<path>`,
+`GET /health`, `GET /search?q=<terms>&source=<name>&limit=<1..50>&directory=<path>&mode=<hybrid|keyword|vector>`,
 `GET /sessions?source=<name>&limit=<n>&offset=<n>&directory=<path>` and
 `GET /debug`.
 
@@ -267,7 +297,11 @@ electron/
   runtime-config.cjs Read/write of opencode-projects-studio.json (hideProjects)
   static-server.cjs  Loopback static server for the production build, which
                      also forwards /photos-api and /search-api
-  search-service.cjs FTS5/BM25 conversation search, run in this process
+  search-service.cjs Hybrid conversation search (FTS5/BM25 + sqlite-vec), run
+                     in this process
+  search-embeddings.cjs  Lifetime of the embedding worker, its queue and its
+                     failure policy
+  search-embed-worker.mjs The model itself, on its own thread
 build/
   icon-source.png    1024×1024 master of the app icon: opencode's own "oc"
                      letters over the folder, composed from the two sources
@@ -294,7 +328,7 @@ src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
   stores/projectPicker.ts  The project switcher's open state (Ctrl+R, Alt+P)
   stores/photos.ts   The Google Photos picker's flow and status
   api/photos.ts      Client for the local Photos broker
-  api/search.ts      Client for the in-process content search
+  api/search.ts      Client for the in-process hybrid search
   utils/mentions.ts  Splits a prompt at its file mentions, for inline pictures
   components/
     ChatsPanel.vue        The split sidebar: all projects' chats above, the open project's chats below
