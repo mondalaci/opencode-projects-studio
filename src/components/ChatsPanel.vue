@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue"
-import { ChevronRight, Eye, Folder } from "lucide-vue-next"
+import { ChevronRight, Eye, Folder, Lock } from "lucide-vue-next"
 import ConfirmDialog from "./ConfirmDialog.vue"
 import ConversationMenu from "./ConversationMenu.vue"
 import ProjectMenu from "./ProjectMenu.vue"
@@ -19,13 +19,31 @@ import { formatCost, relativeTime } from "@/utils/format"
 
 const app = useApp()
 const { entries, hiddenEntries, current } = app.projects
-const { deleteSession, renameSession, selectSession, hideProject, unhideProject, deleteProject, openChat } = app
+const {
+  deleteSession,
+  renameSession,
+  selectSession,
+  hideProject,
+  unhideProject,
+  markProjectPrivate,
+  unmarkProjectPrivate,
+  deleteProject,
+  openChat,
+} = app
 const { stateFor, reasonFor } = useSessionState()
 const { writable: hiddenWritable, error: hiddenError } = app.hidden
+const privateProjects = app.privateProjects
+const { writable: privateWritable, error: privateError } = privateProjects
 
-/** Whether the sidebar can hide projects, and whether it can delete them. */
+/** Whether the sidebar can hide or privatise projects, and whether it can delete them. */
 const canHide = hiddenWritable
+const canMarkPrivate = privateWritable
 const canDelete = projectDeleteAvailable()
+
+/** Whether a project's conversations are kept out of cross-project search. */
+function isPrivate(entry: ProjectEntry): boolean {
+  return privateProjects.isPrivate(entry.directory)
+}
 
 /**
  * Why a project cannot be deleted, or `undefined` when it can.
@@ -297,6 +315,16 @@ function hide(entry: ProjectEntry) {
 /** Bring a hidden project back into the list. */
 function unhide(entry: ProjectEntry) {
   void unhideProject(entry.directory)
+}
+
+/** Keep a project's conversations out of search and the all-projects list. */
+function makePrivate(entry: ProjectEntry) {
+  void markProjectPrivate(entry.directory)
+}
+
+/** Let a private project's conversations be found from anywhere again. */
+function makePublic(entry: ProjectEntry) {
+  void unmarkProjectPrivate(entry.directory)
 }
 
 /** Whether the Hidden section below the split is open. */
@@ -592,13 +620,22 @@ function onKeydown(event: KeyboardEvent) {
           class="archived-badge"
           title="Archived — this project's folder no longer exists"
         >archived</span>
+        <span
+          v-if="activeProject && isPrivate(activeProject)"
+          class="private-badge"
+          title="Private — its conversations are only found from this project"
+        ><Lock :size="10" /> private</span>
         <span v-if="projectCost" class="project-cost" :title="projectCostTitle">{{ formatCost(projectCost.cost) }}</span>
         <ShortcutBadge v-if="activeProject" modifier="alt" key-label="L" />
         <ProjectMenu
           v-if="activeProject"
           :can-hide="canHide"
+          :private="isPrivate(activeProject)"
+          :can-mark-private="canMarkPrivate"
           :delete-disabled-reason="deleteDisabledReason(activeProject)"
           @hide="hide(activeProject)"
+          @make-private="makePrivate(activeProject)"
+          @make-public="makePublic(activeProject)"
           @delete="askDelete(activeProject)"
         />
       </header>
@@ -658,14 +695,19 @@ function onKeydown(event: KeyboardEvent) {
           <ProjectMenu
             hidden
             :can-hide="canHide"
+            :private="isPrivate(entry)"
+            :can-mark-private="canMarkPrivate"
             :delete-disabled-reason="deleteDisabledReason(entry)"
             @unhide="unhide(entry)"
+            @make-private="makePrivate(entry)"
+            @make-public="makePublic(entry)"
             @delete="askDelete(entry)"
           />
           <button class="project-hit" :title="`Unhide ${entry.name}`" @click="unhide(entry)">
             <span class="line">
               <Folder :size="13" class="folder" />
               <span class="name">{{ entry.name }}</span>
+              <Lock v-if="isPrivate(entry)" :size="11" class="private-mark" title="Private" />
             </span>
           </button>
         </div>
@@ -673,6 +715,7 @@ function onKeydown(event: KeyboardEvent) {
     </section>
 
     <p v-if="hiddenError" class="hidden-error">{{ hiddenError }}</p>
+    <p v-if="privateError" class="hidden-error">{{ privateError }}</p>
 
     <ConfirmDialog
       :open="Boolean(pendingDelete)"
@@ -1058,6 +1101,27 @@ function onKeydown(event: KeyboardEvent) {
   color: var(--text-faint);
   background: var(--bg-active);
   border-radius: 7px;
+}
+/* A private project says so on its header, so the narrower search it takes part
+   in is never a surprise. */
+.private-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px;
+  font-size: 9.5px;
+  line-height: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  border-radius: 7px;
+}
+/* The same mark on a hidden row, which has no header of its own. */
+.private-mark {
+  flex: none;
+  color: var(--text-muted);
 }
 /* The Hidden section folds away under the split; its rows are project rows. */
 .hidden-section {

@@ -301,11 +301,16 @@ function registerIpc() {
   // An image a reply points at by absolute path, for the thread to show.
   ipcMain.handle("files:image", (_event, absolute) => files.image(absolute))
 
-  // The runtime config file: the sidebar reads and writes `hideProjects` here,
-  // because a browser page cannot write the file the static server serves.
+  // The runtime config file: the sidebar reads and writes `hideProjects` and
+  // `privateProjects` here, because a browser page cannot write the file the
+  // static server serves.
   ipcMain.handle("config:hidden-projects", () => runtimeConfig.hiddenProjects(CONFIG_FILE))
   ipcMain.handle("config:set-hidden-projects", (_event, patterns) =>
     runtimeConfig.setHiddenProjects(CONFIG_FILE, patterns),
+  )
+  ipcMain.handle("config:private-projects", () => runtimeConfig.privateProjects(CONFIG_FILE))
+  ipcMain.handle("config:set-private-projects", (_event, patterns) =>
+    runtimeConfig.setPrivateProjects(CONFIG_FILE, patterns),
   )
 
   // Deleting a project has no HTTP API, so the main process removes it from
@@ -579,6 +584,10 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
           // (OPENCODE_DB and channel builds included); SEARCH_SOURCES still wins
           // when it is set.
           SEARCH_SOURCES: process.env.SEARCH_SOURCES || `opencode=${opencodeDb.databaseFile()}`,
+          // The same runtime config the sidebar writes: the service reads
+          // `privateProjects` from it on every request, so a project marked
+          // private stops being searchable without restarting anything.
+          SEARCH_CONFIG: process.env.SEARCH_CONFIG || CONFIG_FILE,
         },
         stdio: "inherit",
       })

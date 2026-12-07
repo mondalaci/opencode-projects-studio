@@ -11,6 +11,7 @@ import { relativeTime } from "@/utils/format"
 const app = useApp()
 const client = app.connection.client
 const directory = app.server.directory
+const privateProjects = app.privateProjects
 
 /** Unified result row, whether it came from content search or title search. */
 interface Hit {
@@ -34,6 +35,20 @@ const scope = computed(() => (searchScope.value === "project" && directory.value
 /** The directory to narrow to, or `undefined` when the search covers every project. */
 function scopedDirectory(): string | undefined {
   return scope.value === "project" ? directory.value || undefined : undefined
+}
+
+/**
+ * The private project whose conversations this search may include.
+ *
+ * Only the open project can be private here: its history is found from itself
+ * and from nowhere else. A search in any other project — or with no project
+ * open — names nothing, so the service's private projects stay out.
+ */
+const includePrivate = computed(() => (privateProjects.isPrivate(directory.value) ? directory.value : undefined))
+
+/** Whether a hit belongs in this answer: private projects only when they are the open one. */
+function visibleHit(hit: { directory?: string }): boolean {
+  return privateProjects.visible(hit.directory)
 }
 
 /** The project's display name for a result row. */
@@ -81,7 +96,7 @@ function titleHits(list: Awaited<ReturnType<typeof app.sessions.query>>): Hit[] 
 /** How many conversations the service holds for the current scope. */
 async function scopedTotal(): Promise<number | null> {
   try {
-    return (await listSessionsPage(0, 1, 5000, scopedDirectory())).total
+    return (await listSessionsPage(0, 1, 5000, scopedDirectory(), includePrivate.value)).total
   } catch {
     return null
   }
@@ -95,17 +110,21 @@ async function recent(active: typeof client.value): Promise<Hit[]> {
   // Every project's newest conversations, straight from the service when it is
   // up — the same list "List all" pages through.
   try {
-    const page = await listSessionsPage(0, 100)
+    const page = await listSessionsPage(0, 100, 5000, undefined, includePrivate.value)
     return byRecency(
-      page.results.map((hit) => ({
-        id: hit.sessionID,
-        title: hit.title || "Untitled",
-        updated: hit.updated,
-        directory: hit.directory,
-      })),
+      page.results
+        .filter((hit) => visibleHit(hit))
+        .map((hit) => ({
+          id: hit.sessionID,
+          title: hit.title || "Untitled",
+          updated: hit.updated,
+          directory: hit.directory,
+        })),
     )
   } catch {
-    return active ? titleHits(await app.sessions.query(active, { limit: 100 })) : []
+    if (!active) return []
+    const sessions = await app.sessions.query(active, { limit: 100 })
+    return titleHits(sessions.filter((session) => visibleHit({ directory: sessionDirectory(session) })))
   }
 }
 
@@ -121,16 +140,18 @@ async function run(raw: string) {
     } else {
       let done = false
       try {
-        const answer = await searchContent(search, 30, scopedDirectory())
+        const answer = await searchContent(search, 30, scopedDirectory(), "hybrid", includePrivate.value)
         if (seq !== requestSeq) return
         hits.value = byRecency(
-          answer.results.map((hit) => ({
-            id: hit.sessionID,
-            title: hit.title || "Untitled",
-            updated: hit.updated,
-            snippet: hit.snippet,
-            directory: hit.directory,
-          })),
+          answer.results
+            .filter((hit) => visibleHit(hit))
+            .map((hit) => ({
+              id: hit.sessionID,
+              title: hit.title || "Untitled",
+              updated: hit.updated,
+              snippet: hit.snippet,
+              directory: hit.directory,
+            })),
         )
         // The service says which retriever ran: a hybrid request that lost its
         // vectors reports "keyword", and the header says so rather than lying.
@@ -146,7 +167,9 @@ async function run(raw: string) {
           ? await app.sessions.query(active, { directory: scopedDirectory(), search, limit: 100000 })
           : []
         if (seq !== requestSeq) return
-        hits.value = titleHits(list)
+        hits.value = titleHits(
+          list.filter((session) => visibleHit({ directory: sessionDirectory(session) })),
+        )
       }
     }
     navIndex.value = hits.value.length ? 0 : -1
@@ -168,9 +191,10 @@ async function showAll() {
   try {
     let list: Hit[] = []
     try {
-      const page = await listAllSessions(2000, scopedDirectory())
+      const page = await listAllSessions(2000, scopedDirectory(), includePrivate.value)
+      const visible = page.results.filter((hit) => visibleHit(hit))
       list = byRecency(
-        page.results.map((hit) => ({
+        visible.map((hit) => ({
           id: hit.sessionID,
           title: hit.title || "Untitled",
           updated: hit.updated,
@@ -181,7 +205,10 @@ async function showAll() {
       mode.value = "content"
     } catch {
       mode.value = "fallback"
-      if (active) list = titleHits(await app.sessions.query(active, { directory: scopedDirectory(), limit: 100000 }))
+      if (active) {
+        const sessions = await app.sessions.query(active, { directory: scopedDirectory(), limit: 100000 })
+        list = titleHits(sessions.filter((session) => visibleHit({ directory: sessionDirectory(session) })))
+      }
       total.value = list.length
     }
     if (seq !== requestSeq) return

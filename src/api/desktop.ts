@@ -214,6 +214,10 @@ export interface DesktopConfigApi {
   hiddenProjects(): Promise<string[]>
   /** Replace `hideProjects`, keeping every other key in the file. */
   setHiddenProjects(patterns: string[]): Promise<ConfigWriteResult>
+  /** The `privateProjects` patterns as stored. */
+  privateProjects(): Promise<string[]>
+  /** Replace `privateProjects`, keeping every other key in the file. */
+  setPrivateProjects(patterns: string[]): Promise<ConfigWriteResult>
 }
 
 /**

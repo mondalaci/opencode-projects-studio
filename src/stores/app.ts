@@ -8,6 +8,7 @@ import { draft, requestComposerFocus } from "./draft"
 import { useFileViewer } from "./fileViewer"
 import { useFiles } from "./files"
 import { useHiddenProjects } from "./hiddenProjects"
+import { usePrivateProjects } from "./privateProjects"
 import { useSessionState } from "./sessionState"
 import { useLive } from "./live"
 import { showNotice } from "./notice"
@@ -35,6 +36,7 @@ export function useApp() {
   const fileViewer = useFileViewer()
   const sessionState = useSessionState()
   const hidden = useHiddenProjects()
+  const privateProjects = usePrivateProjects()
 
   /** Load the conversation list and event stream for the current project. */
   async function loadScoped(client: NonNullable<typeof connection.client.value>) {
@@ -60,6 +62,7 @@ export function useApp() {
     fileViewer.close()
     sessionState.reset()
     hidden.reset()
+    privateProjects.reset()
 
     server.applySavedPrefs(info.origin)
 
@@ -70,9 +73,10 @@ export function useApp() {
     try {
       const origin = connection.connected.value?.origin ?? info.origin
       await server.load(client, origin, server.savedDirectory(origin))
-      // The hidden list decides which rows the sidebar shows, so it is read
-      // before anything picks a project to open.
-      await hidden.load()
+      // The hidden list decides which rows the sidebar shows, and the private
+      // list which conversations the cross-project views may show, so both are
+      // read before anything picks a project to open.
+      await Promise.all([hidden.load(), privateProjects.load()])
 
       // One conversation per project: fetch each project's newest conversation
       // so the sidebar can open on the most recent one by default. The
@@ -118,6 +122,7 @@ export function useApp() {
     fileViewer.close()
     sessionState.reset()
     hidden.reset()
+    privateProjects.reset()
     connection.disconnect()
   }
 
@@ -485,6 +490,21 @@ export function useApp() {
   }
 
   /**
+   * Keep a project's conversations out of cross-project search and lists.
+   *
+   * Nothing moves off the project: marking it private is about where its
+   * conversations may be found, not about making the project itself go away.
+   */
+  function markProjectPrivate(directory: string) {
+    return privateProjects.mark(directory)
+  }
+
+  /** Let a private project's conversations be found from anywhere again. */
+  function unmarkProjectPrivate(directory: string) {
+    return privateProjects.unmark(directory)
+  }
+
+  /**
    * Delete a project and everything it owns.
    *
    * opencode has no endpoint for this, so the desktop app removes the row from
@@ -778,6 +798,7 @@ export function useApp() {
     projects,
     recentChats,
     hidden,
+    privateProjects,
     sessionState,
     chat,
     live,
@@ -790,6 +811,8 @@ export function useApp() {
     cycleSession,
     hideProject,
     unhideProject,
+    markProjectPrivate,
+    unmarkProjectPrivate,
     deleteProject,
     addProject,
     openSessionByID,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue"
-import { Check, ChevronDown, Folder, FolderPlus, Search } from "lucide-vue-next"
+import { Check, ChevronDown, Folder, FolderPlus, Lock, Search } from "lucide-vue-next"
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from "reka-ui"
 import ShortcutBadge from "./ShortcutBadge.vue"
 import type { ProjectEntry } from "@/stores/projects"
@@ -273,9 +273,18 @@ async function addProject() {
           >
             <Folder :size="13" class="picker-row-icon" />
             <span class="picker-row-text">
-              <span class="picker-row-name">{{ entry.name }}</span>
+              <span class="picker-row-name">
+                {{ entry.name }}
+                <Lock
+                  v-if="app.privateProjects.isPrivate(entry.directory)"
+                  :size="10"
+                  class="picker-private"
+                  aria-label="Private"
+                />
+              </span>
               <span class="picker-row-path">{{ entry.directory }}</span>
             </span>
+            <span v-if="app.privateProjects.isPrivate(entry.directory)" class="picker-private-tag">private</span>
             <span v-if="entry.archived" class="picker-archived">archived</span>
             <Check v-if="entry.directory === app.server.directory.value" :size="13" class="picker-check" />
           </button>
@@ -510,6 +519,24 @@ async function addProject() {
   color: var(--text-faint);
   background: var(--bg-active);
   border-radius: 7px;
+}
+/* A private project keeps its place in the switcher — that is how it is opened —
+   but is marked, so the narrower search it gets is not a mystery. */
+.picker-private-tag {
+  flex: none;
+  padding: 0 5px;
+  font-size: 9.5px;
+  line-height: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  border-radius: 7px;
+}
+.picker-private {
+  vertical-align: -1px;
+  margin-left: 3px;
+  color: var(--text-muted);
 }
 /* Adding a directory is an action, not a project, so it sits under a rule below
    the list and keeps its place however the search narrows the list above it. */

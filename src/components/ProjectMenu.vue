@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Eye, EyeOff, MoreHorizontal, Trash2 } from "lucide-vue-next"
+import { Eye, EyeOff, Lock, LockOpen, MoreHorizontal, Trash2 } from "lucide-vue-next"
 import {
   DropdownMenuContent,
   DropdownMenuItem,
@@ -14,12 +14,20 @@ import {
  *
  * The trigger is placed by the parent, so the same menu serves a project in the
  * sidebar and one in the Hidden section below it. `hidden` decides whether the
- * entry hides the project or brings it back; `canHide` is false in a browser,
- * and `deleteDisabledReason` is set when the project may not be deleted at all
- * (a browser, or opencode's own placeholder project).
+ * entry hides the project or brings it back; `private` decides whether the entry
+ * marks it private or makes it public again. `canHide` is false in a browser (the
+ * same limitation covers the private list, so `canMarkPrivate` mirrors it), and
+ * `deleteDisabledReason` is set when the project may not be deleted at all (a
+ * browser, or opencode's own placeholder project).
  */
-defineProps<{ hidden?: boolean; canHide?: boolean; deleteDisabledReason?: string }>()
-defineEmits<{ hide: []; unhide: []; delete: [] }>()
+defineProps<{
+  hidden?: boolean
+  private?: boolean
+  canHide?: boolean
+  canMarkPrivate?: boolean
+  deleteDisabledReason?: string
+}>()
+defineEmits<{ hide: []; unhide: []; makePrivate: []; makePublic: []; delete: [] }>()
 </script>
 
 <template>
@@ -48,6 +56,28 @@ defineEmits<{ hide: []; unhide: []; delete: [] }>()
           @select="canHide && $emit('hide')"
         >
           <EyeOff :size="14" /> Hide project
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          v-if="private"
+          class="opencode-menu-item"
+          :disabled="!canMarkPrivate"
+          :title="canMarkPrivate ? 'Let search find this project again' : 'Marking projects private needs the desktop app'"
+          @select="canMarkPrivate && $emit('makePublic')"
+        >
+          <LockOpen :size="14" /> Make project public
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          v-else
+          class="opencode-menu-item"
+          :disabled="!canMarkPrivate"
+          :title="
+            canMarkPrivate
+              ? 'Keep this project’s conversations out of search and the all-projects list'
+              : 'Marking projects private needs the desktop app'
+          "
+          @select="canMarkPrivate && $emit('makePrivate')"
+        >
+          <Lock :size="14" /> Mark project private
         </DropdownMenuItem>
         <DropdownMenuSeparator class="opencode-menu-sep" />
         <DropdownMenuItem

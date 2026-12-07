@@ -43,8 +43,15 @@
  *   GET /sessions?source=<name>&limit=<n>&offset=<n>&directory=<path>
  *   GET /debug
  *
+ * Both listing endpoints take an optional `includePrivate=<directory>`: the one
+ * private project whose conversations the caller may see. The app passes its
+ * open project there, so a private project's history is found from the project
+ * but not from anywhere else. Other private projects stay out, and a request
+ * scoped to a private `directory` is allowed by definition.
+ *
  * Environment overrides:
  *   SEARCH_DB          own index file       (set by main: userData/search.db)
+ *   SEARCH_CONFIG      runtime config carrying `privateProjects` (set by main)
  *   SEARCH_SOURCES     name=path, comma separated (default: opencode=~/.local/share/opencode/opencode.db)
  *   SEARCH_PORT        loopback port        (default 27184)
  *   SEARCH_HOST        bind address         (default 127.0.0.1)
@@ -61,7 +68,8 @@ const { DatabaseSync } = require("node:sqlite")
 const { createServer } = require("node:http")
 const { homedir } = require("node:os")
 const { dirname, join } = require("node:path")
-const { mkdirSync } = require("node:fs")
+const { mkdirSync, statSync } = require("node:fs")
+const runtimeConfig = require("./runtime-config.cjs")
 const embeddings = require("./search-embeddings.cjs")
 
 /** sqlite-vec ships a prebuilt extension; without it search stays lexical. */
@@ -88,6 +96,53 @@ const PRUNE_MS = Number(process.env.SEARCH_PRUNE_MS || 60_000)
 const DEFAULT_MODE = ["keyword", "vector", "hybrid"].includes(process.env.SEARCH_MODE ?? "")
   ? process.env.SEARCH_MODE
   : "hybrid"
+/**
+ * The runtime config that carries `privateProjects`.
+ *
+ * The file is read on every request (stat-checked first) rather than at start,
+ * so marking a project private takes effect on the next keystroke — no restart
+ * and no cache to invalidate.
+ */
+const CONFIG_FILE = process.env.SEARCH_CONFIG || ""
+let privateCache = { mtime: -1, patterns: [] }
+
+/** The `privateProjects` patterns, keeping the last read while the file is unchanged. */
+function privatePatterns() {
+  if (!CONFIG_FILE) return privateCache.patterns
+  try {
+    const { mtimeMs } = statSync(CONFIG_FILE)
+    if (mtimeMs === privateCache.mtime) return privateCache.patterns
+    privateCache = { mtime: mtimeMs, patterns: runtimeConfig.privateProjects(CONFIG_FILE) }
+  } catch {
+    // A missing config means no private projects, which is the safe default:
+    // nothing is hidden that the file did not name.
+    privateCache = { mtime: -1, patterns: [] }
+  }
+  return privateCache.patterns
+}
+
+/**
+ * The one private project a request may see, if any.
+ *
+ * A scoped search is allowed by definition — its `directory` is the whole
+ * corpus of the answer — while an unscoped one may name its open project in
+ * `includePrivate`. The named directory still has to be private, so a caller
+ * cannot open somebody else's project by naming it, and a public scope needs no
+ * allowance at all.
+ */
+function allowanceFor(directory, includePrivate) {
+  const requested = directory || includePrivate
+  if (!requested) return null
+  const allowance = runtimeConfig.normalizeDirectory(requested)
+  return runtimeConfig.matchesProject(allowance, privatePatterns()) ? allowance : null
+}
+
+/** Whether a conversation in `directory` may appear in this answer. */
+function visibleDirectory(directory, allow) {
+  const target = runtimeConfig.normalizeDirectory(directory)
+  if (!runtimeConfig.matchesProject(target, privatePatterns())) return true
+  return allow !== null && target === allow
+}
 
 /** Bump when the index schema changes; the index is rebuilt on mismatch. */
 const SCHEMA_VERSION = 4
@@ -714,7 +769,7 @@ function matchExpr(query, op) {
  * One row per conversation, best message first, from the lexical retriever.
  * Returns them already ranked: the array index is the rank.
  */
-function keywordRanked(query, source, directory) {
+function keywordRanked(query, source, directory, allow) {
   // A directory scope can push a project's matches past a small candidate
   // window, so widen it when filtering.
   const candidates = directory ? 5000 : 2000
@@ -729,6 +784,7 @@ function keywordRanked(query, source, directory) {
     const info = meta.get(hit.session_id)
     if (!info) continue // deleted session or subagent
     if (directory && info.directory !== directory) continue
+    if (!visibleDirectory(info.directory, allow)) continue
     const current = best.get(hit.session_id)
     if (!current || hit.score < current.score)
       best.set(hit.session_id, { score: hit.score, snippet: hit.snippet, messageID: hit.message_id })
@@ -744,7 +800,7 @@ function keywordRanked(query, source, directory) {
  * retriever. Distances are cosine-derived (vectors are normalized before they
  * are stored), so smaller is closer.
  */
-async function vectorRanked(query, source, directory) {
+async function vectorRanked(query, source, directory, allow) {
   if (!vectorsReady()) return []
   let vector
   try {
@@ -762,6 +818,7 @@ async function vectorRanked(query, source, directory) {
     const info = meta.get(hit.session_id)
     if (!info) continue
     if (directory && info.directory !== directory) continue
+    if (!visibleDirectory(info.directory, allow)) continue
     const current = best.get(hit.session_id)
     if (!current || hit.distance < current.distance)
       best.set(hit.session_id, {
@@ -833,7 +890,7 @@ function trimVector(ranked, limit) {
  * Answer one search. `mode` is the retriever asked for; the returned `mode` is
  * the one that actually ran, so a caller can tell hybrid from a BM25 fallback.
  */
-async function search(query, source, limit, directory, requested = DEFAULT_MODE) {
+async function search(query, source, limit, directory, requested = DEFAULT_MODE, allow = null) {
   const trimmed = query.trim()
   if (!trimmed) return { mode: requested, results: [] }
 
@@ -849,8 +906,8 @@ async function search(query, source, limit, directory, requested = DEFAULT_MODE)
 
   // The vector half waits on the embedding worker, so it is started first and
   // the (synchronous) lexical half runs while that request is in flight.
-  const semanticPending = mode === "keyword" ? null : vectorRanked(trimmed, source, directory)
-  const lexical = mode === "vector" ? [] : keywordRanked(trimmed, source, directory)
+  const semanticPending = mode === "keyword" ? null : vectorRanked(trimmed, source, directory, allow)
+  const lexical = mode === "vector" ? [] : keywordRanked(trimmed, source, directory, allow)
   const semantic = semanticPending ? await semanticPending : []
   // A retriever that failed is not a retriever that found nothing: a hybrid
   // answer that lost its semantic half says so rather than pretending.
@@ -999,10 +1056,13 @@ async function handle(request, response) {
     const source = resolveSource(url.searchParams.get("source"))
     if (!source) return sendJSON(request, response, 400, { error: "unknown or ambiguous source" })
     const directory = url.searchParams.get("directory") || undefined
+    const includePrivate = url.searchParams.get("includePrivate") || undefined
+    const allow = allowanceFor(directory, includePrivate)
     const limit = Math.min(50000, Math.max(1, Number(url.searchParams.get("limit") ?? 2000) || 2000))
     const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0) || 0)
     const all = [...sessions(source).entries()]
       .filter(([, meta]) => !directory || meta.directory === directory)
+      .filter(([, meta]) => visibleDirectory(meta.directory, allow))
       .sort((a, b) => b[1].updated - a[1].updated)
     return sendJSON(request, response, 200, {
       source: source.name,
@@ -1046,9 +1106,10 @@ async function handle(request, response) {
     if (!source) return sendJSON(request, response, 400, { error: "unknown or ambiguous source" })
     const q = url.searchParams.get("q") ?? ""
     const directory = url.searchParams.get("directory") || undefined
+    const includePrivate = url.searchParams.get("includePrivate") || undefined
     const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") ?? 20) || 20))
     const mode = url.searchParams.get("mode") || DEFAULT_MODE
-    const answer = await search(q, source, limit, directory, mode)
+    const answer = await search(q, source, limit, directory, mode, allowanceFor(directory, includePrivate))
     return sendJSON(request, response, 200, {
       mode: answer.mode,
       requested: mode,

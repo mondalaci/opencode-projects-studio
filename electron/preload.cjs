@@ -54,6 +54,8 @@ const dialogApi = {
 const configApi = {
   hiddenProjects: () => ipcRenderer.invoke("config:hidden-projects"),
   setHiddenProjects: (patterns) => ipcRenderer.invoke("config:set-hidden-projects", patterns),
+  privateProjects: () => ipcRenderer.invoke("config:private-projects"),
+  setPrivateProjects: (patterns) => ipcRenderer.invoke("config:set-private-projects", patterns),
 }
 
 /**

@@ -128,16 +128,24 @@ export function createSearchClient(options: SearchClientOptions) {
     }
   }
 
-  /** Query content search, optionally scoped to a project directory. */
+  /**
+   * Query content search, optionally scoped to a project directory.
+   *
+   * `includePrivate` names the one private project whose conversations this
+   * answer may contain — the app passes its open project, so searching from a
+   * private project finds it while searching from anywhere else does not. The
+   * service honors it only for a directory that is actually private.
+   */
   async function searchContent(
     query: string,
     limit = 30,
     directory?: string,
     mode: SearchMode = "hybrid",
+    includePrivate?: string,
   ): Promise<SearchAnswer> {
     const data = await request<{ mode?: SearchMode; results?: ContentHit[]; vector?: VectorState }>(
       "/search",
-      { q: query, limit, directory, mode },
+      { q: query, limit, directory, mode, includePrivate },
       3000,
     )
     return { mode: data.mode ?? mode, results: data.results ?? [], vector: data.vector }
@@ -164,16 +172,20 @@ export function createSearchClient(options: SearchClientOptions) {
     return (await searchHealth(timeout)) != null
   }
 
-  /** One page of conversations (newest first), optionally scoped to a directory. */
+  /**
+   * One page of conversations (newest first), optionally scoped to a directory,
+   * with the same `includePrivate` rule as `searchContent`.
+   */
   async function listSessionsPage(
     offset = 0,
     limit = 2000,
     timeout = 5000,
     directory?: string,
+    includePrivate?: string,
   ): Promise<SessionPage> {
     const data = await request<{ total?: number; results?: ContentHit[] }>(
       "/sessions",
-      { limit, offset, directory },
+      { limit, offset, directory, includePrivate },
       timeout,
     )
     const results = data.results ?? []
@@ -181,13 +193,17 @@ export function createSearchClient(options: SearchClientOptions) {
   }
 
   /** List every conversation (newest first) by paging through the service. */
-  async function listAllSessions(pageSize = 2000, directory?: string): Promise<SessionPage> {
-    const first = await listSessionsPage(0, pageSize, 5000, directory)
+  async function listAllSessions(
+    pageSize = 2000,
+    directory?: string,
+    includePrivate?: string,
+  ): Promise<SessionPage> {
+    const first = await listSessionsPage(0, pageSize, 5000, directory, includePrivate)
     const results = [...first.results]
     while (results.length < first.total && first.results.length > 0) {
       let page: SessionPage
       try {
-        page = await listSessionsPage(results.length, pageSize, 5000, directory)
+        page = await listSessionsPage(results.length, pageSize, 5000, directory, includePrivate)
       } catch {
         break // Service hiccup mid-way: keep what we already have.
       }

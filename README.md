@@ -179,21 +179,27 @@ cp public/opencode-projects-studio.example.json public/opencode-projects-studio.
 
 ```json
 {
-  "hideProjects": ["chats", "vocab"]
+  "hideProjects": ["chats", "vocab"],
+  "privateProjects": ["private-chats"]
 }
 ```
 
-`hideProjects` lists projects to keep out of the sidebar. Each entry matches
-either a project's folder name (when it has no `/`) or its absolute canonical
-directory (when it does); `*` matches any run of characters except `/`, and `**`
-matches any run including `/`. Hidden projects still exist on the server — they
-are only omitted from this app's list, and matching is case-sensitive.
+`hideProjects` lists projects to keep out of the sidebar. `privateProjects` is
+the stronger claim: those projects' conversations are left out of conversation
+search and of the app's cross-project lists, so they are found only from the
+project itself. Both are pattern lists, and each entry matches either a
+project's folder name (when it has no `/`) or its absolute canonical directory
+(when it does); `*` matches any run of characters except `/`, and `**` matches
+any run including `/`. Hidden and private projects still exist on the server —
+the lists only change what this app shows — and matching is case-sensitive.
 
 The sidebar's **Hide project** action appends a project's canonical directory to
-this list, and **Unhide project** removes whichever entries match it, so the file
-can be managed from the UI as well as by hand. Writing needs the desktop app (a
-browser page cannot touch the file the static server serves); in a browser the
-actions are disabled and the served list is still honoured.
+this list, and **Unhide project** removes whichever entries match it. **Mark
+project private** does the same for `privateProjects`, and **Make project
+public** removes it. The file can therefore be managed from the UI as well as by
+hand. Writing needs the desktop app (a browser page cannot touch the file the
+static server serves); in a browser the actions are disabled and the served
+lists are still honoured.
 
 Deleting a project is a different thing: opencode's HTTP API has no delete, so
 **Delete project…** removes the project's row — and, by the schema's cascades,
@@ -222,7 +228,11 @@ and its header says which one answered ("Hybrid search", "Content search" or
 "Fallback · titles"). The scope chip beside the field chooses whether the search
 covers the open project only (the default, matching the sidebar) or every
 project; the choice is remembered across restarts. Results from other projects
-name their project, and opening one switches to it. `Alt`+`F` opens the page;
+name their project, and opening one switches to it. A project marked private in
+the runtime config is the exception: its conversations are returned only while it
+is the open project (including with the scope on every project), and never from
+another project's search. The same rule keeps them out of the all-projects chat
+list. `Alt`+`F` opens the page;
 pressed again it focuses the field (selecting its text, like `Ctrl`+`F`), and
 pressed once more while the field has focus it flips the project scope. Opening
 a result carries the query into the conversation's own find bar (`Ctrl`+`F`),
@@ -268,6 +278,7 @@ over:
 | Variable | Default | Purpose |
 |---|---|---|
 | `SEARCH_DB` | `userData/search.db` | The private index |
+| `SEARCH_CONFIG` | *(set by the app)* | Runtime config whose `privateProjects` the service honours |
 | `SEARCH_SOURCES` | `opencode=~/.local/share/opencode/opencode.db` | Comma-separated `name=path` databases to index (read-only) |
 | `SEARCH_PORT` | `27184` | Loopback port |
 | `SEARCH_HOST` | `127.0.0.1` | Bind address |
@@ -282,9 +293,11 @@ over:
 | `SEARCH_EMBED_MAX_CHARS` | `1000` | Message text handed to the model |
 
 Its endpoints are the service's, bare or under the `/search-api` mount:
-`GET /health`, `GET /search?q=<terms>&source=<name>&limit=<1..50>&directory=<path>&mode=<hybrid|keyword|vector>`,
-`GET /sessions?source=<name>&limit=<n>&offset=<n>&directory=<path>` and
-`GET /debug`.
+`GET /health`, `GET /search?q=<terms>&source=<name>&limit=<1..50>&directory=<path>&mode=<hybrid|keyword|vector>&includePrivate=<path>`,
+`GET /sessions?source=<name>&limit=<n>&offset=<n>&directory=<path>&includePrivate=<path>`
+and `GET /debug`. A private project's conversations are omitted unless the
+request is scoped to its `directory` or names it in `includePrivate` — the one
+private project the app allows, which is its open one.
 
 ## How it is put together
 
@@ -297,7 +310,8 @@ electron/
   files.cjs          Workspace file listing for quick open, and reading the file a
                      reply links to (which may sit outside the project)
   opencode-db.cjs    Project deletion, straight in opencode's own SQLite database
-  runtime-config.cjs Read/write of opencode-projects-studio.json (hideProjects)
+  runtime-config.cjs Read/write of opencode-projects-studio.json (hideProjects,
+                     privateProjects) and the project-pattern matcher
   static-server.cjs  Loopback static server for the production build, which
                      also forwards /photos-api and /search-api
   search-host.cjs    The search service's own process, forked by main
@@ -320,6 +334,7 @@ src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
   stores/projects.ts One newest conversation per project, plus the recent list attention rolls up
   stores/recentChats.ts  The all-projects chat list: one bounded session query, kept live by events
   stores/hiddenProjects.ts  The hidden-project list, read and written through the runtime config
+  stores/privateProjects.ts The private-project list, and the cross-project visibility rule
   stores/git.ts      Source-control state: status polling, selection, diffs
   stores/layout.ts   Source-control panel width
   stores/reading.ts  The full / compact reading-view choice
@@ -788,10 +803,13 @@ not persist for that run.
   opencode for good, and asks for confirmation first.
 - The open project's `⋯` menu, on the bottom half's header, carries **Hide** —
   which keeps it out of the sidebar by adding it to the runtime config's
-  `hideProjects` — and **Delete**, which removes it and all of its conversations
-  from opencode's database after a confirmation. The **Hidden** section under the
-  split lists the hidden ones, with **Unhide**. Hiding is a studio-side view;
-  deleting is real, and cannot be undone.
+  `hideProjects` — **Mark private**, which keeps its conversations out of search
+  and the all-projects list by adding it to `privateProjects`, and **Delete**,
+  which removes it and all of its conversations from opencode's database after a
+  confirmation. A private project wears a lock in the switcher and on its header.
+  The **Hidden** section under the split lists the hidden ones, with **Unhide**.
+  Hiding and privacy are studio-side views; deleting is real, and cannot be
+  undone.
 - The project switcher's **Add project** entry **adds a project directory**: the
   desktop app opens the OS folder picker, a browser asks for the absolute path by
   hand. opencode has no "add project" call — a directory becomes a project the

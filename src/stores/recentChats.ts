@@ -2,6 +2,7 @@ import { computed, ref } from "vue"
 import type { ServerClient } from "@/api/client"
 import { isRootDirectory, sessionDirectory, type SessionInfo } from "@/api/types"
 import { useHiddenProjects } from "./hiddenProjects"
+import { usePrivateProjects } from "./privateProjects"
 
 /**
  * The sidebar's all-projects conversation list.
@@ -125,10 +126,17 @@ async function promote(
 
 export function useRecentChats() {
   const hidden = useHiddenProjects()
+  const privateProjects = usePrivateProjects()
 
-  /** The list the sidebar renders — hidden projects' conversations stay out. */
+  /**
+   * The list the sidebar renders — hidden projects' conversations stay out, and
+   * a private project's only shows while that project is the open one.
+   */
   const visible = computed<SessionInfo[]>(() =>
-    chats.value.filter((session) => !hidden.isHidden(sessionDirectory(session))),
+    chats.value.filter(
+      (session) =>
+        !hidden.isHidden(sessionDirectory(session)) && privateProjects.visible(sessionDirectory(session)),
+    ),
   )
 
   /**
