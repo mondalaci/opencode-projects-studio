@@ -211,6 +211,42 @@ export function useServer() {
   }
 
   /**
+   * Wait out the server's own catalogue start-up.
+   *
+   * A location that has just been materialized answers `/api/model` from the
+   * built-in catalogue for a moment before the user's configured provider models
+   * are merged in — on a cold project AnonRouter offers the three models
+   * models.dev knows instead of the ~265 its config defines, and the picker keeps
+   * that short list for the whole session. Asking again until the answer stops
+   * changing is what fills it. It runs in the background: the load itself does
+   * not wait on a fix that only the picker needs.
+   */
+  async function settleModels(client: ServerClient, directory: string | undefined, first: ModelInfo[]) {
+    const owner = origin.value
+    let list = first
+    let changed = false
+    // About a second of patience: the merge is a config read, not a request.
+    // A warm catalogue never changes, so the loop simply gives up.
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      // A project switch while this is in flight leaves it writing another
+      // project's catalogue.
+      if (origin.value !== owner || selectedDirectory.value !== (directory ?? null)) return
+      const next = await client.models({ directory }).catch(() => null)
+      if (!next) return
+      if (next.length !== list.length) {
+        list = next
+        changed = true
+        models.value = next
+        continue
+      }
+      // Stable after having moved: the merge is done. Stable and never moved:
+      // this location was already warm, and a few more beats will not change it.
+      if (changed || attempt >= 4) return
+    }
+  }
+
+  /**
    * Whether a project directory's folder has been removed.
    *
    * Only the server's `LocationNotFoundError` answers yes. Everything else — a
@@ -285,6 +321,9 @@ export function useServer() {
       agents.value = agentList
       providers.value = providerList
       models.value = modelList
+      // The catalogue can land incomplete on a location the server has just
+      // materialized; settle it without holding up the rest of the load.
+      void settleModels(client, dir, modelList)
       // Kept whole: the sidebar decides what to show, because hiding a project
       // has to be reversible without a refetch.
       projects.value = projectList
