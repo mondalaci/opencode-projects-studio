@@ -42,9 +42,12 @@ const server = useServer()
  * opened in the file view; a relative link is a file in the open project too,
  * since nothing in the app's own tree is addressed by one.
  *
- * `file://` is the other shape a local path is written in. Every other scheme —
- * and a protocol-relative URL — belongs to the network and is left alone, as is
- * a bare `#fragment`, which has nowhere to go in a message.
+ * `file://` is the other shape a local path is written in, and `~/…` — how a
+ * reply names the artifacts tree most often — is read by the main process,
+ * which is the one that knows where home is.
+ *
+ * Every other scheme — and a protocol-relative URL — belongs to the network and
+ * is left alone, as is a bare `#fragment`, which has nowhere to go in a message.
  */
 function localFile(href: string): string | null {
   // A fragment or query belongs to the destination, not to the file's name.

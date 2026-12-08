@@ -20,7 +20,7 @@
 
 import { Marked, type TokenizerAndRendererExtension } from "marked"
 import DOMPurify from "dompurify"
-import { MESSAGE_ID_HEADER, SESSION_ID, codeSpanLink, messageIdLink, sessionLink } from "./linkify"
+import { FILE_PATH, MESSAGE_ID_HEADER, SESSION_ID, codeSpanLink, fileLink, messageIdLink, sessionLink } from "./linkify"
 import { mathExtensions } from "./math"
 
 /**
@@ -30,7 +30,7 @@ import { mathExtensions } from "./math"
  * and a reply is the one place the plain-text `linkify` never reaches. Marked is
  * where the rest of them belong, because the link is made while the markdown is
  * tokenized: an identifier inside a code span or a fenced block stays code. A
- * URL there is the exception, handled by the code-span renderer below.
+ * URL or a path there is the exception, handled by the code-span renderer below.
  *
  * `pattern` is the same one `linkify` matches, asked about one position at a
  * time, which is all a tokenizer is ever handed; `start` is what keeps the scan
@@ -78,14 +78,16 @@ renderer.use({
     ...mathExtensions(),
     linkExtension("messageId", MESSAGE_ID_HEADER, messageIdLink),
     linkExtension("sessionId", SESSION_ID, sessionLink),
+    linkExtension("filePath", FILE_PATH, fileLink),
   ],
   renderer: {
     /**
      * A reply writes its links in backticks to keep the sentence's punctuation
      * out of them, which leaves a URL reading as a grey chip that does nothing
-     * when clicked. A span that is exactly a URL is a destination, so it renders
-     * as the link it would have been bare; anything else in backticks — a
-     * command, a path — is code, and `false` hands it to marked's own renderer.
+     * when clicked. A span that is exactly a URL — or a path to a local file —
+     * is a destination, so it renders as the link it would have been bare;
+     * anything else in backticks (a command, a path with words around it) is
+     * code, and `false` hands it to marked's own renderer.
      */
     codespan({ text }) {
       return codeSpanLink(text) ?? false
