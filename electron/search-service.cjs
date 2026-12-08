@@ -23,7 +23,19 @@
  * opencode v2 stores conversations in `session_v2` and `session_message` (the
  * `session`/`message`/`part` tables are the legacy v1 shape and are ignored).
  * A message's `data` JSON is the unit of indexing: user text for user messages,
- * and the text and tool errors inside `content[]` for assistant messages.
+ * and the text, short tool inputs and tool errors inside `content[]` for
+ * assistant messages.
+ *
+ * Newer opencode builds stream an assistant reply into `session_part` instead
+ * of filling `content[]`: the message row keeps only its metadata and the
+ * reply's text, reasoning and tool calls live one row per part. A message whose
+ * `content[]` is empty is therefore completed from its parts, and only the text
+ * parts, the short tool inputs and tool errors are searchable, exactly as with
+ * the inline shape — the reasoning is excluded either way.
+ *
+ * A tool call's arguments are searchable too when they are short enough to
+ * describe the action (a search query, a URL, a path, a command) rather than
+ * carry its data (see `TOOL_INPUT_CHARS`).
  *
  * Sync strategy (per source):
  *   - a first pass in source rowid order, a page at a time. `session_message`
@@ -145,7 +157,7 @@ function visibleDirectory(directory, allow) {
 }
 
 /** Bump when the index schema changes; the index is rebuilt on mismatch. */
-const SCHEMA_VERSION = 4
+const SCHEMA_VERSION = 5
 
 /** Messages indexed per sync step; a long backfill yields between steps. */
 const PAGE = 2000
@@ -174,33 +186,123 @@ const DEFAULT_DIMS = 384
 const EMBED_RETRY_MS = 15_000
 
 /**
+ * A message's tool calls contribute their arguments when they read as a
+ * description of the action — a search query, a URL, a path, a command — and
+ * not when they carry the data itself: a `write` input holds a whole file, an
+ * `edit` its old and new bodies, and indexing those would turn the index into
+ * a copy of the working tree and every search result into a code hit. The
+ * length cutoff tells the two apart, and it is what lets a conversation be
+ * found by what it went looking for even when its reply only names the subject
+ * once inside a long comparison table.
+ */
+const TOOL_INPUT_CHARS = 300
+
+/** The searchable text of one part: a text part's words, a short tool input, or a tool error. */
+function partText(part) {
+  if (part?.type === "text" && typeof part.text === "string") return part.text
+  if (part?.type !== "tool") return ""
+  const state = part.state
+  if (state?.status === "error") {
+    const error = state.error
+    const message = error && typeof error === "object" ? error.message : error
+    if (typeof message === "string") return message
+  }
+  const input = state?.input
+  if (!input || typeof input !== "object") return ""
+  const text = Object.values(input)
+    .filter((value) => typeof value === "string")
+    .join(" ")
+    .trim()
+  return text.length > 0 && text.length <= TOOL_INPUT_CHARS ? text : ""
+}
+
+/** Whether a source keeps assistant replies in `session_part` (see above). */
+const partTableCache = new Map()
+function hasSessionParts(source, db) {
+  const cached = partTableCache.get(source.name)
+  if (cached !== undefined) return cached
+  const found = Boolean(
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_part'").get(),
+  )
+  partTableCache.set(source.name, found)
+  return found
+}
+
+/**
+ * The `{type, data}` part rows of the given messages, by message id. Only the
+ * kinds that carry searchable text are fetched, so a page does not drag every
+ * tool result through the JSON parser.
+ */
+function partsByMessage(db, messageIDs) {
+  const byMessage = new Map()
+  for (let i = 0; i < messageIDs.length; i += 400) {
+    const chunk = messageIDs.slice(i, i + 400)
+    const marks = chunk.map(() => "?").join(", ")
+    const rows = db
+      .prepare(
+        `SELECT message_id, data FROM session_part
+         WHERE message_id IN (${marks}) AND type IN ('text', 'tool')`,
+      )
+      .all(...chunk)
+    for (const row of rows) {
+      const list = byMessage.get(row.message_id) ?? []
+      list.push(row.data)
+      byMessage.set(row.message_id, list)
+    }
+  }
+  return byMessage
+}
+
+/**
+ * The `session_part` rows of a page's assistant messages, keyed by message id.
+ * Sources that predate the parts table simply have none.
+ */
+function repliesOf(db, source, rows) {
+  if (!hasSessionParts(source, db)) return new Map()
+  const ids = rows.filter((row) => row.type === "assistant").map((row) => row.message_id)
+  return ids.length > 0 ? partsByMessage(db, ids) : new Map()
+}
+
+/**
  * The text to index for one `session_message` row. User messages carry `text`;
- * assistant messages carry `content[]` parts, of which the text parts and any
- * tool error messages are searchable. Reasoning is deliberately excluded.
+ * assistant messages carry `content[]` parts, of which the text parts, the
+ * short tool inputs and any tool error messages are searchable. Reasoning is
+ * deliberately excluded.
+ *
+ * `replies` holds the `session_part` rows of a newer reply whose `content[]` is
+ * empty; the inline parts win when both exist, so a message is never indexed
+ * twice over.
  *
  * This runs in JavaScript rather than as a SQL expression over `json_each`: the
  * same expression in a paged `SELECT` list silently returned an empty string
  * for assistant replies whose `content[]` opens with a reasoning part — some
  * six thousand messages that then never entered the index.
  */
-function messageText(type, json) {
-  if (typeof json !== "string" || json.length === 0) return ""
+function messageText(type, json, replies = []) {
+  if (type !== "user" && type !== "assistant") return ""
   let data
   try {
-    data = JSON.parse(json)
+    data = typeof json === "string" && json.length > 0 ? JSON.parse(json) : null
   } catch {
-    return ""
+    data = null
   }
   if (type === "user") return typeof data?.text === "string" ? data.text : ""
-  if (type !== "assistant") return ""
+
   const parts = []
   for (const part of Array.isArray(data?.content) ? data.content : []) {
-    if (part?.type === "text" && typeof part.text === "string") {
-      parts.push(part.text)
-    } else if (part?.type === "tool" && part?.state?.status === "error") {
-      const error = part.state.error
-      const message = error && typeof error === "object" ? error.message : error
-      if (typeof message === "string") parts.push(message)
+    const text = partText(part)
+    if (text) parts.push(text)
+  }
+  if (parts.length === 0) {
+    for (const raw of replies) {
+      let part
+      try {
+        part = JSON.parse(raw)
+      } catch {
+        continue
+      }
+      const text = partText(part)
+      if (text) parts.push(text)
     }
   }
   return parts.join(" ").trim()
@@ -460,7 +562,7 @@ function syncStep(source) {
         .all(cursor)
 
       const more = rows.length === PAGE
-      if (rows.length) storeRows(source, rows)
+      if (rows.length) storeRows(source, rows, repliesOf(db, source, rows))
       const last = rows.length ? rows[rows.length - 1].rowid : cursor
       statements.setState.run(source.name, source.path, start, last, more ? 0 : 1)
       lastSync[source.name] = { phase: "backfill", cursor: last, indexed: rows.length, took: Date.now() - startedAt }
@@ -482,7 +584,7 @@ function syncStep(source) {
       )
       .all(watermark)
 
-    if (rows.length) storeRows(source, rows)
+    if (rows.length) storeRows(source, rows, repliesOf(db, source, rows))
 
     const next = rows.length ? rows[rows.length - 1].updated : newest
     // A short page is the last one: rows written during the pass are > newest
@@ -509,11 +611,12 @@ function syncStep(source) {
  * are skipped here rather than excluded by the source query: asking SQLite for
  * `length(text) > 0` would make it extract the JSON of every row in the table
  * before it could apply the limit, which is what made a rebuild take minutes.
- */function storeRows(source, rows) {
+ */
+function storeRows(source, rows, replies = new Map()) {
   index.exec("BEGIN IMMEDIATE")
   try {
     for (const row of rows) {
-      const text = messageText(row.type, row.data)
+      const text = messageText(row.type, row.data, replies.get(row.message_id))
       if (!text) continue
       statements.upsert.run(source.name, row.message_id, row.session_id, row.updated, text)
     }
@@ -754,7 +857,16 @@ function resolveSource(name) {
 /* Query                                                                       */
 /* -------------------------------------------------------------------------- */
 
-/** Build a safe FTS5 MATCH expression: quoted terms joined by `op`. */
+/**
+ * Build a safe FTS5 MATCH expression: quoted terms joined by `op`.
+ *
+ * The last term is a prefix — the field searches as it is typed, so the word
+ * under the cursor is usually half written ("qwen" for a reply that says
+ * "Qwen3.8"), and an exact-token match would hide the conversation until the
+ * reader typed the whole identifier. Earlier terms are complete words by the
+ * time a space follows them and stay exact, which keeps them from matching
+ * every word that merely starts the same way.
+ */
 function matchExpr(query, op) {
   const terms = query
     .toLowerCase()
@@ -762,7 +874,9 @@ function matchExpr(query, op) {
     .filter(Boolean)
     .slice(0, 16)
   if (terms.length === 0) return null
-  return terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(` ${op} `)
+  return terms
+    .map((term, index) => `"${term.replaceAll('"', '""')}"${index === terms.length - 1 ? "*" : ""}`)
+    .join(` ${op} `)
 }
 
 /**
@@ -1192,6 +1306,7 @@ async function start(options = {}) {
   sourceByName = new Map(sources.map((source) => [source.name, source]))
   sessionCaches = new Map()
   liveCache.clear()
+  partTableCache.clear()
 
   const embedSettings = embeddings.settings()
   const opened = openIndex(dbFile, { model: embedSettings.enabled ? embedSettings.model : "" })

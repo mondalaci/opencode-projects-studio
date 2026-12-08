@@ -215,7 +215,13 @@ the words — which is what a code-heavy conversation is actually made of — an
 sqlite-vec over local embeddings of the same text, which finds the thread when
 the question was asked with different words than the answer used. Their
 conversation rankings are fused by reciprocal rank, so agreement between the two
-outranks a strong showing in either alone. The index (`electron/search-service.cjs`,
+outranks a strong showing in either alone. The indexed text is what was said and
+asked for: the prompts, the replies (read from `content[]` or, in newer opencode
+builds, from `session_part`), the arguments of tool calls when they describe the
+action — a search query, a URL, a path, a command — and tool errors. Reasoning
+and tool output are left out, as are long tool arguments such as a written file's
+body. The last word of the query is matched as a prefix, so `qwen` finds a reply
+that says `Qwen3.8`. The index (`electron/search-service.cjs`,
 loopback `127.0.0.1:27184`) is served from an Electron utility process of its own
 (`search-host.cjs`), not from the main process: building and keeping it reads and
 writes tens of thousands of messages, and that work must never compete with the
