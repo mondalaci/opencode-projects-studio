@@ -144,31 +144,38 @@ const filteredGroups = computed(() => {
     modelProviderFilter.value && providerGroups.value.some((group) => group.providerID === modelProviderFilter.value)
       ? modelProviderFilter.value
       : null
+  /** A model matches the typed term by its own name, id, or its provider's name. */
+  const matchesSearch = (model: ModelInfo, providerName: string) =>
+    !q ||
+    model.name.toLowerCase().includes(q) ||
+    model.id.toLowerCase().includes(q) ||
+    providerName.toLowerCase().includes(q)
+
   const groups = providerGroups.value
     .filter((group) => !providerFilter || group.providerID === providerFilter)
     .filter((group) => (q || providerFilter ? true : showAll.value || group.connected))
     .map((group) => ({
       ...group,
-      models: group.models.filter((model) => {
-        if (!q) return true
-        return (
-          model.name.toLowerCase().includes(q) ||
-          model.id.toLowerCase().includes(q) ||
-          group.providerName.toLowerCase().includes(q)
-        )
-      }),
+      models: group.models.filter((model) => matchesSearch(model, group.providerName)),
     }))
     .filter((group) => group.models.length > 0)
 
-  if (q || !starredModels.value.length) return groups
-
   // Lift the starred models into a group of their own, first, so switching to
-  // one needs neither a search nor scrolling. A model appears in exactly one
-  // place, so it leaves its provider's group while browsing. Searching shows
-  // the plain provider list, where the same models still match normally.
-  const starred = new Set(starredModels.value.map((model) => modelKey(model.providerID, model.id)))
+  // one needs neither a search nor scrolling. When searching, only the starred
+  // models that match still come up here — a favourite stays on top instead of
+  // being buried in its provider's list. A model appears in exactly one place,
+  // so it leaves its provider's group while it is featured above.
+  const featuredModels = starredModels.value.filter((model) => {
+    if (providerFilter && model.providerID !== providerFilter) return false
+    const providerName =
+      providerGroups.value.find((group) => group.providerID === model.providerID)?.providerName ?? ""
+    return matchesSearch(model, providerName)
+  })
+  if (!featuredModels.length) return groups
+
+  const starred = new Set(featuredModels.map((model) => modelKey(model.providerID, model.id)))
   return [
-    { providerID: STARRED_GROUP, providerName: "Starred", connected: true, models: starredModels.value },
+    { providerID: STARRED_GROUP, providerName: "Starred", connected: true, models: featuredModels },
     ...groups.map((group) => ({
       ...group,
       models: group.models.filter((model) => !starred.has(modelKey(model.providerID, model.id))),
