@@ -744,6 +744,17 @@ and what is attached — is shared by the whole app rather than parked per
 project, so switching projects or conversations leaves the text in place and it
 can be sent to whichever conversation is open when it is submitted.
 
+**Model and effort.** The pill at the left of the composer's bar names the model
+the open conversation runs on, and the segment beside it how hard a reasoning
+model thinks; `Alt`+`M` and `Alt`+`E` open them. The menu lists every provider's
+models with their price, a star and a pin. Starring offers a model first, above
+its own provider's list. The pin marks the model a **new** conversation starts
+on: pinning leaves the open conversation untouched, and choosing a model for an
+open conversation no longer moves the default. Clicking the pin on the default
+clears it, and new conversations then follow the server's own default. One pin
+serves the whole app, and a model the connected server does not offer is skipped
+rather than used.
+
 **Pictures sit in the text.** The composer is a contenteditable field, not a
 textarea with a strip under it: a pasted screenshot, a file chosen with the
 paperclip, a dropped image or a photo picked from Google Photos lands at the
@@ -783,11 +794,11 @@ the app background rather than a dark code surface.
 ## Remembered state
 
 Theme, the reading view, sidebar and panel widths, the chat lists' split, the
-panel's visibility, the saved server and the unread markers all live in
-`localStorage`, which is keyed by origin — so the UI is served from a **fixed**
-loopback port (`45999`) rather than an ephemeral one. If that port is taken, the
-app falls back to an ephemeral port and says so in the log, because settings will
-not persist for that run.
+panel's visibility, the default model for new conversations, the saved server and
+the unread markers all live in `localStorage`, which is keyed by origin — so the
+UI is served from a **fixed** loopback port (`45999`) rather than an ephemeral
+one. If that port is taken, the app falls back to an ephemeral port and says so
+in the log, because settings will not persist for that run.
 
 ## Notes and limitations
 

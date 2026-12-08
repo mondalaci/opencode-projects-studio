@@ -2,6 +2,7 @@ import { computed, ref } from "vue"
 import { ServerError, type ServerClient } from "@/api/client"
 import { normalizeOrigin } from "@/api/discovery"
 import { isRootDirectory } from "@/api/types"
+import { useDefaultModel } from "./defaultModel"
 import type {
   AgentInfo,
   CommandInfo,
@@ -16,16 +17,17 @@ import type {
 const PREFS_KEY = "opencode-projects-studio.prefs"
 
 interface Preferences {
-  [origin: string]: { model?: ModelRef; directory?: string }
+  [origin: string]: { directory?: string }
 }
 
 function loadPrefs(): Preferences {
   try {
-    const parsed = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") as Preferences
+    const parsed = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") as Record<string, unknown>
     const merged: Preferences = {}
     for (const [key, value] of Object.entries(parsed)) {
       const origin = normalizeOrigin(key) ?? key
-      merged[origin] = { ...merged[origin], ...value }
+      const directory = (value as { directory?: unknown } | null)?.directory
+      merged[origin] = typeof directory === "string" ? { directory } : {}
     }
     return merged
   } catch {
@@ -84,6 +86,9 @@ const error = ref<string | null>(null)
 const agent = "build"
 
 const selectedModel = ref<ModelRef | null>(null)
+
+/** The model pinned in the picker as the default for new conversations. */
+const pinnedDefaultModel = useDefaultModel().defaultModel
 
 /** A provider is "connected" when it is not explicitly disabled. */
 function providerConnected(provider: ProviderInfo): boolean {
@@ -168,15 +173,19 @@ function isModelAvailable(ref_: ModelRef | null | undefined): boolean {
 }
 
 /**
- * Resolve the same default the server would use when a prompt omits a model:
- * saved pref → agent model → config.model → the first enabled model whose
- * provider is available.
+ * Resolve the model a new conversation starts on: the model pinned in the
+ * picker → agent model → config.model → the first enabled model whose provider
+ * is available.
+ *
+ * A model picked while reading a conversation changes that conversation only;
+ * it is not what the next one starts on. A pinned model this server does not
+ * offer is skipped, so a server switch cannot leave every new conversation on a
+ * model that is gone.
  */
 function resolveDefaultModel(): ModelRef | null {
-  const defaults = prefs.value[origin.value ?? ""] ?? {}
-  // The remembered choice wins, but only while the server still offers it: a
-  // model withdrawn from a provider must not strand every new conversation.
-  if (defaults.model && isModelAvailable(defaults.model)) return withVariant(defaults.model)
+  const pinned = pinnedDefaultModel.value
+  // The pinned default wins, but only while the server still offers it.
+  if (pinned && isModelAvailable(pinned)) return withVariant(pinned)
   const agentModel = selectedAgentInfo.value?.model
   if (agentModel) return withVariant(agentModel)
   const cfgModel = parseModelString(config.value?.model)
@@ -189,8 +198,8 @@ function resolveDefaultModel(): ModelRef | null {
 
 export function useServer() {
   /**
-   * The model a brand-new conversation starts on: the last one the user picked
-   * here, or the server's own default while nothing has been chosen yet.
+   * The model a brand-new conversation starts on: the model pinned in the
+   * picker, or the server's own default while nothing is pinned.
    */
   const defaultModel = computed<ModelRef | null>(() => resolveDefaultModel())
 
@@ -204,7 +213,7 @@ export function useServer() {
    * A conversation runs on the model it was started on, so that is what the
    * picker shows — a choice made for some other conversation is not forced on
    * it. Only when that model is no longer offered does the conversation fall
-   * back to the current default, which is the last model picked anywhere.
+   * back to the default pinned in the picker.
    */
   function applySessionModel(model: ModelRef | null | undefined) {
     selectedModel.value = isModelAvailable(model) ? withVariant(model as ModelRef) : resolveDefaultModel()
@@ -267,11 +276,6 @@ export function useServer() {
     origin.value = instanceOrigin
     loading.value = true
     error.value = null
-
-    // Apply the saved model synchronously so the UI never flashes the default
-    // before the persisted choice loads.
-    const saved = prefs.value[instanceOrigin] ?? {}
-    if (saved.model) selectedModel.value = saved.model
 
     try {
       // Never scope a request to `/`: opencode would resolve — and so create —
@@ -341,11 +345,6 @@ export function useServer() {
     return prefs.value[instanceOrigin]?.directory
   }
 
-  function applySavedPrefs(instanceOrigin: string) {
-    const saved = prefs.value[instanceOrigin] ?? {}
-    if (saved.model) selectedModel.value = saved.model
-  }
-
   function setDirectory(dir: string) {
     // `/` is never a project the app should point at; persisting it would make
     // the next startup resolve — and so recreate — opencode's root project.
@@ -408,21 +407,20 @@ export function useServer() {
     clearSavedDirectory()
   }
 
+  /**
+   * Point the picker at a model for the open conversation.
+   *
+   * This changes only what the conversation runs on. What a *new* conversation
+   * starts on is the default pinned in the picker, so a choice made while
+   * reading does not quietly become the default for everything started later.
+   */
   function setModel(model: ModelRef) {
-    const next = withVariant({ providerID: model.providerID, id: model.id })
-    selectedModel.value = next
-    const key = origin.value ?? ""
-    prefs.value = { ...prefs.value, [key]: { ...prefs.value[key], model: next } }
-    persistPrefs()
+    selectedModel.value = withVariant({ providerID: model.providerID, id: model.id })
   }
 
   function setVariant(variant: string) {
     if (!selectedModel.value) return
-    const next = { ...selectedModel.value, variant }
-    selectedModel.value = next
-    const key = origin.value ?? ""
-    prefs.value = { ...prefs.value, [key]: { ...prefs.value[key], model: next } }
-    persistPrefs()
+    selectedModel.value = { ...selectedModel.value, variant }
   }
 
   /** The directory that scopes all instance requests (the selected project). */
@@ -454,7 +452,6 @@ export function useServer() {
     setDirectory,
     savedDirectory,
     clearSavedDirectory,
-    applySavedPrefs,
     applySessionModel,
     reset,
     removeProject,

@@ -64,8 +64,6 @@ export function useApp() {
     hidden.reset()
     privateProjects.reset()
 
-    server.applySavedPrefs(info.origin)
-
     const ok = await connection.connect(info, credentials)
     const client = connection.client.value
     if (!ok || !client) return false
@@ -140,7 +138,7 @@ export function useApp() {
     }
     // The conversation brings its own model to the picker: a choice made for
     // another conversation is not forced on this one. A model the server no
-    // longer offers falls back to the remembered default.
+    // longer offers falls back to the default pinned in the picker.
     server.applySessionModel(info?.model)
     // After the info is in hand: publishing the view needs the conversation's
     // idle stamp, which only the fetched record carries. Marking it seen is a
@@ -238,7 +236,8 @@ export function useApp() {
     server.setDirectory(directory)
     await server.load(client, connection.connected.value?.origin ?? "", directory)
     // Nothing of this project's is open yet, so the picker falls back to the
-    // remembered default; opening one of its conversations seeds its own model.
+    // default pinned in the picker; opening one of its conversations seeds its
+    // own model.
     server.applySessionModel(null)
     await loadScoped(client)
     // The opened project's block is discovered here rather than by sweeping
@@ -733,12 +732,12 @@ export function useApp() {
   }
 
   /**
-   * Choose the model for the open conversation, and remember it as the default
-   * for the next one.
+   * Choose the model for the open conversation.
    *
-   * Selecting a model never reaches a conversation that is not open — each
-   * brings its own model when it is — so an existing conversation keeps the
-   * model it is on.
+   * This changes only this conversation: a model picked while reading is not
+   * written as the default for new conversations. That default is the one
+   * pinned in the model picker's menu, so it moves when the user says so rather
+   * than every time a conversation's model is changed.
    */
   async function setModel(model: ModelRef) {
     server.setModel(model)
@@ -760,7 +759,7 @@ export function useApp() {
     sessions.forget(sessionID)
     recentChats.forget(sessionID)
     // Deleting the open conversation leaves no model to show, so the picker
-    // falls back to the remembered default for the next one.
+    // falls back to the default pinned in the picker for the next one.
     if (!sessions.currentID.value) server.applySessionModel(null)
     projects.forgetChat(sessionID)
     if (target) await projects.refreshOne(client, target)

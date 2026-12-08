@@ -19,15 +19,22 @@ import {
   ScrollAreaThumb,
   ScrollAreaViewport,
 } from "reka-ui"
-import { Brain, Check, ChevronDown, Search, Star } from "lucide-vue-next"
+import { Brain, Check, ChevronDown, Pin, Search, Star } from "lucide-vue-next"
 import type { ModelCost, ModelCostTier, ModelInfo } from "@/api/types"
 import { useApp } from "@/stores/app"
+import { useDefaultModel } from "@/stores/defaultModel"
 import { modelProviderFilter, openRequests } from "@/stores/shortcuts"
 import { modelKey, parseModelKey, useStarredModels } from "@/stores/starredModels"
 
 const app = useApp()
 const { providerGroups, models, selectedModel } = app.server
 const { keys: starredKeys, isStarred, toggle: toggleStar } = useStarredModels()
+const {
+  defaultModel: pinnedDefault,
+  isDefault,
+  set: setDefaultModel,
+  clear: clearDefaultModel,
+} = useDefaultModel()
 
 /**
  * Inside a control group the surrounding pill supplies the border, so a segment
@@ -269,6 +276,40 @@ function starLabel(model: ModelInfo) {
     : `Star ${model.name} to offer it first`
 }
 
+/**
+ * What the pin on a row says it will do.
+ *
+ * Starring is about where a model appears in this menu; pinning is about what a
+ * brand-new conversation starts on. Both belong to the row rather than to the
+ * conversation, which is why neither changes the model on screen.
+ */
+function pinLabel(model: ModelInfo) {
+  return isDefault(model.providerID, model.id)
+    ? `${model.name} is the default for new conversations — click to clear`
+    : `Make ${model.name} the default for new conversations`
+}
+
+function toggleDefault(model: ModelInfo) {
+  if (isDefault(model.providerID, model.id)) clearDefaultModel()
+  else setDefaultModel(model.providerID, model.id)
+}
+
+/**
+ * The pinned default's name, when this server offers it.
+ *
+ * A pin that names a model this server does not have is not what new
+ * conversations will actually use — the server's own default stands in — so it
+ * is not advertised here.
+ */
+const pinnedDefaultName = computed(() => {
+  const ref_ = pinnedDefault.value
+  if (!ref_) return ""
+  const model = models.value.find((item) => item.providerID === ref_.providerID && item.id === ref_.id)
+  if (!model || model.enabled === false) return ""
+  const group = providerGroups.value.find((item) => item.providerID === ref_.providerID)
+  return group && !group.connected ? "" : model.name
+})
+
 /** v2 model cost is either a flat cost or a tiered list; flatten to the base. */
 function baseCost(model: ModelInfo): ModelCost | undefined {
   if (!model.cost) return undefined
@@ -416,6 +457,18 @@ function costColor(model: ModelInfo): string | undefined {
                   >
                     <Star :size="13" :fill="isStarred(model.providerID, model.id) ? 'currentColor' : 'none'" />
                   </button>
+                  <button
+                    type="button"
+                    class="opencode-model-pin"
+                    :class="{ 'is-default': isDefault(model.providerID, model.id) }"
+                    :title="pinLabel(model)"
+                    aria-hidden="true"
+                    tabindex="-1"
+                    @click.stop.prevent="toggleDefault(model)"
+                    @keydown.stop
+                  >
+                    <Pin :size="13" :fill="isDefault(model.providerID, model.id) ? 'currentColor' : 'none'" />
+                  </button>
                   <span class="opencode-model-name">{{ model.name }}</span>
                   <span
                     v-if="costLabel(model)"
@@ -440,6 +493,9 @@ function costColor(model: ModelInfo): string | undefined {
               <p v-if="!query && !showAll && resultCount" class="opencode-model-hint">Showing connected providers only</p>
               <p v-else-if="totalMatches > resultCount" class="opencode-model-hint">
                 Showing {{ resultCount }} of {{ totalMatches }} matches · refine your search
+              </p>
+              <p v-if="pinnedDefaultName" class="opencode-model-hint">
+                Default for new conversations: {{ pinnedDefaultName }}
               </p>
             </ScrollAreaViewport>
             <ScrollAreaScrollbar class="opencode-model-scrollbar" orientation="vertical">
@@ -623,7 +679,7 @@ function costColor(model: ModelInfo): string | undefined {
 }
 .opencode-model-option {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) 78px 88px 18px;
+  grid-template-columns: 18px 18px minmax(0, 1fr) 78px 88px 18px;
   align-items: center;
   column-gap: 8px;
   margin: 0 6px;
@@ -641,10 +697,11 @@ function costColor(model: ModelInfo): string | undefined {
 .opencode-model-option.is-active {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
-/* The star toggles without choosing the model, so the menu stays open. It is
-   always drawn, faint when unstarred, so the column does not shift on hover. */
-.opencode-model-star {
-  grid-column: 1;
+/* The star and the pin are row-level toggles rather than choices, so they are
+   always drawn — faint when off — and neither closes the menu. Starring puts a
+   model first in this menu; pinning makes it what new conversations start on. */
+.opencode-model-star,
+.opencode-model-pin {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -656,25 +713,35 @@ function costColor(model: ModelInfo): string | undefined {
   cursor: pointer;
   transition: color 0.12s, opacity 0.12s;
 }
+.opencode-model-star {
+  grid-column: 1;
+}
+.opencode-model-pin {
+  grid-column: 2;
+}
 .opencode-model-option:hover .opencode-model-star,
-.opencode-model-option[data-highlighted] .opencode-model-star {
+.opencode-model-option[data-highlighted] .opencode-model-star,
+.opencode-model-option:hover .opencode-model-pin,
+.opencode-model-option[data-highlighted] .opencode-model-pin {
   opacity: 1;
 }
-.opencode-model-star:hover {
+.opencode-model-star:hover,
+.opencode-model-pin:hover {
   color: var(--text);
 }
-.opencode-model-star.is-starred {
+.opencode-model-star.is-starred,
+.opencode-model-pin.is-default {
   color: var(--accent);
   opacity: 1;
 }
 .opencode-model-name {
-  grid-column: 2;
+  grid-column: 3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .opencode-model-cost {
-  grid-column: 3;
+  grid-column: 4;
   justify-self: end;
   font-size: 10px;
   color: var(--text-faint);
@@ -682,14 +749,14 @@ function costColor(model: ModelInfo): string | undefined {
   white-space: nowrap;
 }
 .opencode-model-badges {
-  grid-column: 4;
+  grid-column: 5;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
 }
 .opencode-model-check {
-  grid-column: 5;
+  grid-column: 6;
   justify-self: center;
   color: var(--accent);
   display: inline-flex;
