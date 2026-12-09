@@ -9,7 +9,7 @@ import ThreadPrompts from "./ThreadPrompts.vue"
 import { useChat } from "@/stores/chat"
 import { compactReading } from "@/stores/reading"
 import { collapsedTurns, stepSummary } from "@/utils/compact"
-import { findOpen } from "@/stores/find"
+import { findJumpRequest } from "@/stores/find"
 
 const { messages, conversation, loading, currentSessionID, scrollToBottomRequest, contentBelow, pendingForms, pendingPermissions, isBusy, awaitingUser, turnAnchor } = useChat()
 
@@ -510,14 +510,15 @@ function onBlur() {
   pressing = false
 }
 
-/** Put the end of the conversation at the bottom edge, if the reader is there. */
-function pinToBottom(explicit = false) {
-  // While the find bar is open the reader is searching, not following the
-  // reply: pinning to the bottom would yank the view off whatever they jumped
-  // to. Resume following once the bar closes. An explicit request — a prompt
-  // just sent, a view returning, the button at the end of the window — is the
-  // reader asking, not the follow doing it, so it goes through.
-  if (!explicit && (!pinned.value || findOpen.value)) return
+/**
+ * Put the end of the conversation at the bottom edge, if the reader is there.
+ *
+ * Whether the find bar is open says nothing about it: a reader who is at the end
+ * and searches is still reading the end, and the reply has to keep following
+ * under them. What takes the follow away is the bar moving the thread to a match
+ * — that is the reader leaving the end, and it is reported by `findJumpRequest`.
+ */
+function pinToBottom() {
   const el = viewport.value
   if (!el || !pinned.value) return
   el.scrollTop = el.scrollHeight
@@ -526,10 +527,20 @@ function pinToBottom(explicit = false) {
 }
 
 /** The same, once the update that asked for it has reached the DOM. */
-async function scrollToBottom(explicit = false) {
+async function scrollToBottom() {
   await nextTick()
-  pinToBottom(explicit)
+  pinToBottom()
 }
+
+/**
+ * The find bar has taken the reader to a match: that is a place of their own,
+ * somewhere up the conversation, so the live end stops being followed until they
+ * come back down to it. Without this the follow would undo the jump on the next
+ * growth of a streaming reply — which is why the bar used to stop the follow
+ * outright, leaving a reader who scrolled back to the end unable to make the
+ * thread follow the reply again.
+ */
+watch(findJumpRequest, () => disarmFollow())
 
 /**
  * Put the reader back where they left this conversation, once it is on screen.
@@ -554,7 +565,7 @@ async function restoreScroll() {
   const place = id ? places.get(id) : undefined
   if (!place || place.pinned) {
     armFollow()
-    pinToBottom(true)
+    pinToBottom()
     return
   }
   disarmFollow()
@@ -627,7 +638,7 @@ watch(loading, (value) => {
 
 watch(scrollToBottomRequest, () => {
   armFollow()
-  void scrollToBottom(true)
+  void scrollToBottom()
 })
 
 /**

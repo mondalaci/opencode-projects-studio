@@ -32,6 +32,18 @@ export const findSeed = ref("")
  */
 export const findSeedRequest = ref(0)
 
+/**
+ * Bumped whenever the find bar moves the thread to a match.
+ *
+ * The thread follows the live end while the reader is there, and a find jump is
+ * the reader leaving it: the bar takes them to a match somewhere above, so the
+ * follow has to stand down or the next growth of a streaming reply drags the
+ * view off the match. The bar being open on its own says nothing — a reader at
+ * the end who searches is still reading the end, and the reply has to keep
+ * following under them.
+ */
+export const findJumpRequest = ref(0)
+
 export function openFind(seed?: string) {
   if (seed !== undefined) {
     findSeed.value = seed

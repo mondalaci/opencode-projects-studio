@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { ChevronDown, ChevronUp, X } from "lucide-vue-next"
-import { closeFind, findFocusRequest, findSeed, findSeedRequest } from "@/stores/find"
+import { closeFind, findFocusRequest, findJumpRequest, findSeed, findSeedRequest } from "@/stores/find"
 
 /**
  * Find bar for the open conversation (Ctrl+F).
@@ -169,6 +169,10 @@ function reveal() {
   const start = root.scrollTop
   const target = targetScroll(root, range)
   if (Math.abs(target - start) < CENTRE_DEAD_ZONE) return
+  // The bar is taking the reader somewhere of their own, so the thread stops
+  // following the live end — otherwise a streaming reply would pull the view off
+  // the match again on its next growth.
+  findJumpRequest.value += 1
   animateScroll(root, start, target, token)
 }
 
@@ -238,9 +242,43 @@ watch(query, () => {
 let observer: MutationObserver | null = null
 let pending: ReturnType<typeof setTimeout> | null = null
 
+/**
+ * How long the thread is left to settle after it changes before it is rescanned.
+ *
+ * The observer fires on every token of a streaming reply, and one scan walks the
+ * whole conversation and rebuilds every match: at 200ms that was five repaints a
+ * second, visible as the find bar churning while the reply streams.
+ */
+const RECOMPUTE_MS = 300
+
+/**
+ * How long the thread has to be still before a postponed scan runs.
+ *
+ * A scan never runs while the reader is scrolling. Scrolling does not change
+ * what matches, so nothing is lost by waiting — and a scan in the middle of a
+ * gesture paints a new match list and count under a moving thread, which reads
+ * as the find bar fighting the scroll.
+ */
+const SCROLL_SETTLE_MS = 250
+
+let lastScroll = -Infinity
+/** The thread the bar is listening to, so the listener comes off the same node. */
+let scrollTarget: HTMLElement | null = null
+
+function onThreadScroll() {
+  lastScroll = performance.now()
+  // A scan already due is pushed back rather than run under the scroll.
+  if (pending) scheduleRecompute()
+}
+
 function scheduleRecompute() {
   if (pending) clearTimeout(pending)
-  pending = setTimeout(() => compute(index.value, false), 200)
+  const still = performance.now() - lastScroll
+  const wait = still < SCROLL_SETTLE_MS ? SCROLL_SETTLE_MS - still : RECOMPUTE_MS
+  pending = setTimeout(() => {
+    pending = null
+    compute(index.value, false)
+  }, wait)
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -273,11 +311,15 @@ onMounted(() => {
   if (root) {
     observer = new MutationObserver(scheduleRecompute)
     observer.observe(root, { childList: true, subtree: true, characterData: true })
+    scrollTarget = root
+    root.addEventListener("scroll", onThreadScroll, { passive: true })
   }
 })
 
 onBeforeUnmount(() => {
   observer?.disconnect()
+  scrollTarget?.removeEventListener("scroll", onThreadScroll)
+  scrollTarget = null
   if (pending) clearTimeout(pending)
   if (revealTimer) clearTimeout(revealTimer)
   if (scrollFrame != null) cancelAnimationFrame(scrollFrame)
