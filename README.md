@@ -215,13 +215,21 @@ the words — which is what a code-heavy conversation is actually made of — an
 sqlite-vec over local embeddings of the same text, which finds the thread when
 the question was asked with different words than the answer used. Their
 conversation rankings are fused by reciprocal rank, so agreement between the two
-outranks a strong showing in either alone. The indexed text is what was said and
-asked for: the prompts, the replies (read from `content[]` or, in newer opencode
-builds, from `session_part`), the arguments of tool calls when they describe the
-action — a search query, a URL, a path, a command — and tool errors. Reasoning
-and tool output are left out, as are long tool arguments such as a written file's
-body. The last word of the query is matched as a prefix, so `qwen` finds a reply
-that says `Qwen3.8`. The index (`electron/search-service.cjs`,
+outranks a strong showing in either alone. The semantic half can extend a
+lexical answer but cannot call a match on its own: when none of the query's
+words occur in scope, its nearest neighbours are the corpus's background — an
+identifier that no conversation mentions sits as far from the query as
+gibberish — so they come back as a short **Closest by meaning** list, labelled
+as related rather than matched. A search for `liquid` still finds the thread
+that talks about water, and a search for `rp2350b` in a project that never
+mentions it no longer claims ten unrelated conversations as hits. The indexed
+text is what was
+said and asked for: the prompts, the replies (read from `content[]` or, in newer
+opencode builds, from `session_part`), the arguments of tool calls when they
+describe the action — a search query, a URL, a path, a command — and tool
+errors. Reasoning and tool output are left out, as are long tool arguments such
+as a written file's body. The last word of the query is matched as a prefix, so
+`qwen` finds a reply that says `Qwen3.8`. The index (`electron/search-service.cjs`,
 loopback `127.0.0.1:27184`) is served from an Electron utility process of its own
 (`search-host.cjs`), not from the main process: building and keeping it reads and
 writes tens of thousands of messages, and that work must never compete with the
@@ -233,8 +241,13 @@ opened the view falls back to the server's own title search,
 and its header says which one answered ("Hybrid search", "Content search" or
 "Fallback · titles"). The scope chip beside the field chooses whether the search
 covers the open project only (the default, matching the sidebar) or every
-project; the choice is remembered across restarts. Results from other projects
-name their project, and opening one switches to it. A project marked private in
+project, and it names the project while it is narrowed to it; the choice is
+remembered across restarts. With the scope on every project, each result names
+its project, and opening one switches to it. Every scored result also carries
+the evidence behind its rank, colour-coded per retriever and dimmed as that
+evidence weakens within the answer: how many messages each matched, the best
+lexical BM25, the nearest cosine distance and the fused score — so an exact
+identifier and a shared subject can be told apart. A project marked private in
 the runtime config is the exception: its conversations are returned only while it
 is the open project (including with the scope on every project), and never from
 another project's search. The same rule keeps them out of the all-projects chat

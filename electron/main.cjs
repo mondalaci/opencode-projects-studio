@@ -72,6 +72,10 @@ let notifier = null
 
 /** The conversation-search service's process, once it has been forked. */
 let searchHost = null
+/** A pending restart of the search host, while one is still worth trying. */
+let searchRetry = null
+/** Set on quit, so a dying host is not mistaken for a crash worth restarting. */
+let searchQuitting = false
 
 /**
  * The endpoint the web chat app reports to (and the launcher hands new
@@ -575,29 +579,45 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
     // utility process is the isolation the main process cannot give itself.
     // The window does not wait for it: search is a feature that comes up
     // underneath, and the page says when it has.
-    try {
-      searchHost = utilityProcess.fork(path.join(__dirname, "search-host.cjs"), [], {
-        env: {
-          ...process.env,
-          SEARCH_DB: process.env.SEARCH_DB || path.join(app.getPath("userData"), "search.db"),
-          // The opencode database this app already resolves for its own queries
-          // (OPENCODE_DB and channel builds included); SEARCH_SOURCES still wins
-          // when it is set.
-          SEARCH_SOURCES: process.env.SEARCH_SOURCES || `opencode=${opencodeDb.databaseFile()}`,
-          // The same runtime config the sidebar writes: the service reads
-          // `privateProjects` from it on every request, so a project marked
-          // private stops being searchable without restarting anything.
-          SEARCH_CONFIG: process.env.SEARCH_CONFIG || CONFIG_FILE,
-        },
-        stdio: "inherit",
-      })
-      searchHost.on("exit", (code) => {
-        if (code) console.warn(`[search] host exited with code ${code}`)
-        searchHost = null
-      })
-    } catch (error) {
-      console.warn(`[search] host not started: ${error?.message ?? error}`)
+    //
+    // A host that dies leaves search off for the rest of the session, with
+    // nothing on screen but a fallback that looks like "no such conversation",
+    // so an exit is retried a couple of times before the service is given up on
+    // for this run.
+    let searchAttempts = 0
+    const startSearchHost = () => {
+      searchAttempts++
+      try {
+        searchHost = utilityProcess.fork(path.join(__dirname, "search-host.cjs"), [], {
+          env: {
+            ...process.env,
+            SEARCH_DB: process.env.SEARCH_DB || path.join(app.getPath("userData"), "search.db"),
+            // The opencode database this app already resolves for its own queries
+            // (OPENCODE_DB and channel builds included); SEARCH_SOURCES still wins
+            // when it is set.
+            SEARCH_SOURCES: process.env.SEARCH_SOURCES || `opencode=${opencodeDb.databaseFile()}`,
+            // The same runtime config the sidebar writes: the service reads
+            // `privateProjects` from it on every request, so a project marked
+            // private stops being searchable without restarting anything.
+            SEARCH_CONFIG: process.env.SEARCH_CONFIG || CONFIG_FILE,
+          },
+          stdio: "inherit",
+        })
+        searchHost.on("exit", (code) => {
+          searchHost = null
+          if (searchQuitting) return
+          console.warn(`[search] host exited with code ${code}`)
+          if (searchAttempts >= 3) {
+            console.warn("[search] host keeps failing; search is off for this run")
+            return
+          }
+          searchRetry = setTimeout(startSearchHost, 2000 * searchAttempts)
+        })
+      } catch (error) {
+        console.warn(`[search] host not started: ${error?.message ?? error}`)
+      }
     }
+    startSearchHost()
 
     let url = DEV_URL
     if (!url) {
@@ -654,6 +674,11 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
     statusServer?.stop()
     statusServer = null
     void photosBroker.stop()
+    searchQuitting = true
+    if (searchRetry) {
+      clearTimeout(searchRetry)
+      searchRetry = null
+    }
     searchHost?.kill()
     searchHost = null
   })

@@ -18,9 +18,15 @@ const service = require("./search-service.cjs")
 service
   .start()
   .then((port) => console.log(`[search] host ready on ${port}`))
-  .catch((error) => {
+  .catch(async (error) => {
+    // A host that cannot bind leaves search off, so it must exit for the main
+    // process to retry — setting `exitCode` is not enough: the embedding worker
+    // thread keeps this process alive, and the retry never fires (a relaunch
+    // that races the previous instance's port then stays searchless for the
+    // whole session).
     console.error("[search] host failed:", error?.message ?? error)
-    process.exitCode = 1
+    await service.stop().catch(() => {})
+    process.exit(1)
   })
 
 // The main process kills this one on quit; close the index and the model thread

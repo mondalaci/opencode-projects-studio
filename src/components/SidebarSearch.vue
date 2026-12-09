@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
-import { Folder, Globe, Search, X } from "lucide-vue-next"
+import { CircleAlert, Folder, Globe, Info, Search, X } from "lucide-vue-next"
 import { searchContent, searchHealth, listAllSessions, listSessionsPage } from "@/api/search"
 import { sessionDirectory } from "@/api/types"
 import { useApp } from "@/stores/app"
@@ -21,6 +21,19 @@ interface Hit {
   snippet?: string
   /** The project the conversation lives in, shown when the search spans all of them. */
   directory?: string
+  /**
+   * The row is a nearest neighbour of the query rather than a match: no
+   * indexed word occurred, so the list is "closest by meaning".
+   */
+  approximate?: boolean
+  /** Matching messages the lexical retriever found, and its best BM25 score. */
+  lexicalCount?: number
+  bm25?: number
+  /** The conversation's messages among the nearest neighbours, and their distance. */
+  vectorCount?: number
+  distance?: number
+  /** The fused rank score (or the single retriever's score). */
+  score?: number
 }
 
 /**
@@ -56,6 +69,39 @@ function projectLabel(path: string | undefined): string {
   return app.projects.displayName(path)
 }
 
+/**
+ * The evidence a result rests on, as one tag per retriever: how many messages
+ * it matched and with what score. Shown under the row so a ranking can be read
+ * rather than guessed at — an exact identifier and a shared subject look alike
+ * in a title, but not in these numbers. Each retriever has its own colour, the
+ * same ones the header uses for the mode: amber for the words, blue for the
+ * embeddings, green for their agreement.
+ */
+type EvidenceTag = { kind: "lex" | "vec" | "fused"; text: string; title: string; opacity: number }
+type EvidenceSpan = { min: number; max: number }
+
+/** The range a retriever's metric covers among the rows on screen. */
+function spanOf(values: number[]): EvidenceSpan | null {
+  if (values.length === 0) return null
+  return { min: Math.min(...values), max: Math.max(...values) }
+}
+
+/**
+ * Where a value sits in its retriever's span, 1 for the strongest. Scores mean
+ * nothing across queries — a BM25 of −3 can be the best match of a weak answer
+ * — so relevance is read inside the answer instead: the pill dims toward the
+ * tail of its own list rather than claiming an absolute percentage.
+ */
+function strength(span: EvidenceSpan | null, value: number, better: "lower" | "higher"): number {
+  if (!span || span.max === span.min) return 1
+  const t = (value - span.min) / (span.max - span.min)
+  return better === "higher" ? t : 1 - t
+}
+
+/** A pill never fades below this, so the weakest still reads. */
+const DIMMEST = 0.45
+const fade = (value: number) => DIMMEST + (1 - DIMMEST) * value
+
 const query = ref("")
 const hits = ref<Hit[]>([])
 const loading = ref(false)
@@ -67,11 +113,66 @@ const vector = ref<{ ready: boolean; indexed: number; pending: number } | null>(
 const total = ref<number | null>(null)
 /** When true, the list shows every conversation instead of search results. */
 const all = ref(false)
+/** True when the rows are nearest neighbours of the query rather than matches. */
+const approximate = ref(false)
+/** A retry of the service probe is in flight. */
+const probing = ref(false)
 const inputEl = ref<HTMLInputElement | null>(null)
 const resultsEl = ref<HTMLElement | null>(null)
 const rootEl = ref<HTMLElement | null>(null)
 /** Index of the keyboard-highlighted result, or -1. */
 const navIndex = ref(-1)
+
+/**
+ * The tags for every row of the current answer, keyed by session. The spans are
+ * taken over the whole list, which is what lets the last row's pill be fainter
+ * than the first one's.
+ */
+const evidenceByID = computed(() => {
+  const spans = {
+    lex: spanOf(hits.value.flatMap((hit) => (hit.bm25 === undefined ? [] : [hit.bm25]))),
+    vec: spanOf(hits.value.flatMap((hit) => (hit.distance === undefined ? [] : [hit.distance]))),
+    fused: spanOf(hits.value.flatMap((hit) => (hit.score === undefined ? [] : [hit.score]))),
+  }
+
+  const map = new Map<string, EvidenceTag[]>()
+  for (const hit of hits.value) {
+    const tags: EvidenceTag[] = []
+    if (hit.bm25 !== undefined) {
+      const n = hit.lexicalCount ?? 1
+      tags.push({
+        kind: "lex",
+        text: `lex ${n} · ${hit.bm25.toFixed(2)}`,
+        title: `Lexical (FTS5/BM25): ${n} matching message${n === 1 ? "" : "s"} in this conversation; best BM25 ${hit.bm25.toFixed(3)} — negative, closer to zero is better`,
+        opacity: fade(strength(spans.lex, hit.bm25, "lower")),
+      })
+    }
+    if (hit.distance !== undefined) {
+      const n = hit.vectorCount ?? 1
+      tags.push({
+        kind: "vec",
+        text: `vec ${n} · ${hit.distance.toFixed(3)}`,
+        title: `Embedding (bge-small): ${n} of the nearest messages in this conversation; distance ${hit.distance.toFixed(4)} — lower is closer`,
+        opacity: fade(strength(spans.vec, hit.distance, "lower")),
+      })
+    }
+    if (mode.value === "hybrid" && hit.score !== undefined && (hit.bm25 !== undefined || hit.distance !== undefined)) {
+      tags.push({
+        kind: "fused",
+        text: `fused ${hit.score.toFixed(4)}`,
+        title: "Reciprocal rank fusion of the two rankings — higher is better",
+        opacity: fade(strength(spans.fused, hit.score, "higher")),
+      })
+    }
+    map.set(hit.id, tags)
+  }
+  return map
+})
+
+/** The tags for one result; empty for rows that carry no scores. */
+function evidenceOf(hit: Hit): EvidenceTag[] {
+  return evidenceByID.value.get(hit.id) ?? []
+}
 
 let debounce: ReturnType<typeof setTimeout> | null = null
 /** Guards against out-of-order responses from rapid typing. */
@@ -136,23 +237,33 @@ async function run(raw: string) {
   loading.value = true
   try {
     if (!search) {
+      approximate.value = false
       hits.value = await recent(active)
     } else {
       let done = false
       try {
         const answer = await searchContent(search, 30, scopedDirectory(), "hybrid", includePrivate.value)
         if (seq !== requestSeq) return
-        hits.value = byRecency(
-          answer.results
-            .filter((hit) => visibleHit(hit))
-            .map((hit) => ({
-              id: hit.sessionID,
-              title: hit.title || "Untitled",
-              updated: hit.updated,
-              snippet: hit.snippet,
-              directory: hit.directory,
-            })),
-        )
+        // An approximate answer is ordered by meaning, and that order is the
+        // only thing that makes the list useful; a real answer is a set of
+        // matches the reader expects newest first, like the sidebar's list.
+        const list = answer.results
+          .filter((hit) => visibleHit(hit))
+          .map((hit) => ({
+            id: hit.sessionID,
+            title: hit.title || "Untitled",
+            updated: hit.updated,
+            snippet: hit.snippet,
+            directory: hit.directory,
+            approximate: answer.approximate,
+            lexicalCount: hit.lexicalCount,
+            bm25: hit.bm25,
+            vectorCount: hit.vectorCount,
+            distance: hit.distance,
+            score: hit.score,
+          }))
+        hits.value = answer.approximate ? list : byRecency(list)
+        approximate.value = Boolean(answer.approximate)
         // The service says which retriever ran: a hybrid request that lost its
         // vectors reports "keyword", and the header says so rather than lying.
         mode.value = answer.mode === "hybrid" ? "hybrid" : "content"
@@ -163,6 +274,7 @@ async function run(raw: string) {
         mode.value = "fallback"
       }
       if (!done) {
+        approximate.value = false
         const list = active
           ? await app.sessions.query(active, { directory: scopedDirectory(), search, limit: 100000 })
           : []
@@ -175,7 +287,10 @@ async function run(raw: string) {
     navIndex.value = hits.value.length ? 0 : -1
     void nextTick(() => resultsEl.value?.scrollTo({ top: 0 }))
   } catch {
-    if (seq === requestSeq) hits.value = []
+    if (seq === requestSeq) {
+      hits.value = []
+      approximate.value = false
+    }
   } finally {
     if (seq === requestSeq) loading.value = false
   }
@@ -186,6 +301,7 @@ async function showAll() {
   const active = client.value
   const seq = ++requestSeq
   all.value = true
+  approximate.value = false
   query.value = ""
   loading.value = true
   try {
@@ -235,6 +351,26 @@ watch(scope, () => {
   })
 })
 
+/**
+ * Ask the service whether it is back, and re-answer whatever the offline
+ * fallback had to guess at: a title match is not the question the reader asked.
+ */
+async function retry() {
+  if (probing.value) return
+  probing.value = true
+  try {
+    const health = await searchHealth()
+    if (!health) return
+    mode.value = health.vector?.ready ? "hybrid" : "content"
+    vector.value = health.vector ?? null
+    total.value = await scopedTotal()
+    if (all.value) void showAll()
+    else void run(query.value)
+  } finally {
+    probing.value = false
+  }
+}
+
 onMounted(() => {
   inputEl.value?.focus()
   window.addEventListener("keydown", onWindowKeydown)
@@ -272,15 +408,22 @@ watch(searchFocusRequest, () => {
 })
 
 const heading = computed(() => {
-  const base = all.value ? "All conversations" : query.value.trim() ? "Results" : "Recent conversations"
+  const base = all.value
+    ? "All conversations"
+    : query.value.trim()
+      ? approximate.value
+        ? "Closest by meaning"
+        : "Results"
+      : "Recent conversations"
   return all.value || scope.value === "project" ? base : `${base} · all projects`
 })
 
 const scopeTitle = computed(() => {
   if (!directory.value) return "No project is open — searching every project"
+  const name = projectLabel(directory.value)
   return scope.value === "project"
-    ? "Searching this project — click to search every project"
-    : "Searching every project — click to search only this project"
+    ? `Searching only ${name} — click to search every project`
+    : `Searching every project — click to search only ${name}`
 })
 
 const modeLabel = computed(() =>
@@ -289,7 +432,7 @@ const modeLabel = computed(() =>
     : mode.value === "content"
       ? "Content search"
       : mode.value === "fallback"
-        ? "Fallback · titles"
+        ? "Titles only"
         : "Checking…",
 )
 const modeTitle = computed(() => {
@@ -298,7 +441,7 @@ const modeTitle = computed(() => {
   if (mode.value === "content")
     return "Matching message text with FTS5/BM25; the embedding index is still being built or is off"
   if (mode.value === "fallback")
-    return "The content-search service is unreachable — matching conversation titles on the server"
+    return "The content-search service is unreachable, so only conversation titles can be matched"
   return "Checking the local content-search service…"
 })
 /** The embedding backfill's progress, while there is one worth mentioning. */
@@ -315,9 +458,11 @@ async function open(hit: Hit) {
   await nextTick()
   // The query carries over into the conversation: the find bar opens on the
   // term that led here and jumps to its first match, so the matching message is
-  // on screen instead of somewhere in a long thread.
+  // on screen instead of somewhere in a long thread. An approximate row has no
+  // match to land on — the term is there precisely because nothing contains
+  // it — so it opens the conversation alone.
   const term = query.value.trim()
-  if (term) {
+  if (term && !hit.approximate) {
     openFind(term)
     return
   }
@@ -397,7 +542,7 @@ function onWindowKeydown(event: KeyboardEvent) {
       <button class="scope" :class="scope" :title="scopeTitle" :disabled="!directory" @click="toggleSearchScope()">
         <Folder v-if="scope === 'project'" :size="13" />
         <Globe v-else :size="13" />
-        <span>{{ scope === "project" ? "Project" : "All" }}</span>
+        <span class="scope-name">{{ scope === "project" ? projectLabel(directory) : "All" }}</span>
       </button>
       <button class="close" title="Close search (Esc)" @click="closeSearch()"><X :size="16" /></button>
     </header>
@@ -408,6 +553,23 @@ function onWindowKeydown(event: KeyboardEvent) {
       <span class="mode-label" :class="mode" :title="modeTitle">{{ modeLabel }}</span>
       <span v-if="loading" class="loading">searching…</span>
       <span v-else-if="hits.length" class="count">{{ hits.length }}</span>
+    </div>
+
+    <div v-if="mode === 'fallback'" class="offline" role="status">
+      <CircleAlert :size="14" />
+      <span class="offline-text">
+        <strong>Content search is offline.</strong>
+        Only conversation titles are matched, so a phrase from inside a message finds nothing.
+      </span>
+      <button class="offline-retry" :disabled="probing" @click="retry()">{{ probing ? "Checking…" : "Retry" }}</button>
+    </div>
+
+    <div v-if="approximate" class="approx" role="status">
+      <Info :size="14" />
+      <span class="approx-text">
+        Nothing contains <strong>{{ query.trim() }}</strong
+        >, so these are related conversations rather than matches.
+      </span>
     </div>
 
     <div ref="resultsEl" class="results">
@@ -425,16 +587,31 @@ function onWindowKeydown(event: KeyboardEvent) {
         </span>
         <span v-if="hit.snippet || (scope === 'all' && hit.directory)" class="result-sub">
           <span v-if="scope === 'all' && hit.directory" class="result-project" :title="hit.directory">
+            <Folder :size="10" />
             {{ projectLabel(hit.directory) }}
           </span>
           <span v-if="hit.snippet" class="result-snippet">{{ hit.snippet }}</span>
+        </span>
+        <span v-if="evidenceOf(hit).length" class="result-meta">
+          <span
+            v-for="tag in evidenceOf(hit)"
+            :key="tag.kind"
+            class="meta-tag"
+            :class="tag.kind"
+            :style="{ opacity: tag.opacity }"
+            :title="tag.title"
+          >
+            {{ tag.text }}
+          </span>
         </span>
       </button>
 
       <p v-if="!loading && !hits.length" class="empty">
         {{
           query.trim()
-            ? `No conversations match “${query.trim()}”${scope === "project" ? " in this project" : " in any project"}.`
+            ? mode === "fallback"
+              ? `No conversation titles match “${query.trim()}”, and message text is not searchable while the service is offline.`
+              : `No conversations match “${query.trim()}”${scope === "project" ? " in this project" : " in any project"}.`
             : "No conversations yet."
         }}
       </p>
@@ -524,13 +701,17 @@ function onWindowKeydown(event: KeyboardEvent) {
   background: var(--bg-hover);
   color: var(--text);
 }
-/* The scope toggle: which projects the search covers. */
+/* The scope toggle: which projects the search covers. It names the open
+   project when the search is narrowed to it, so the field says what it is
+   searching rather than only that it is narrowed. */
 .scope {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   height: 32px;
+  max-width: 45%;
+  min-width: 0;
   padding: 0 7px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -538,6 +719,11 @@ function onWindowKeydown(event: KeyboardEvent) {
   color: var(--text-muted);
   font-size: 11.5px;
   white-space: nowrap;
+}
+.scope-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .scope:hover {
   background: var(--bg-hover);
@@ -585,13 +771,13 @@ function onWindowKeydown(event: KeyboardEvent) {
   background: var(--text-faint);
 }
 .mode-dot.content {
-  background: #d9a441;
+  background: var(--search-lex);
 }
 .mode-dot.fallback {
-  background: var(--accent);
+  background: var(--danger);
 }
 .mode-dot.hybrid {
-  background: #35c06a;
+  background: var(--search-fused);
 }
 .mode-label {
   flex: none;
@@ -601,13 +787,84 @@ function onWindowKeydown(event: KeyboardEvent) {
   color: var(--text-faint);
 }
 .mode-label.content {
-  color: #d9a441;
+  color: var(--search-lex);
 }
 .mode-label.fallback {
-  color: var(--accent);
+  color: var(--danger);
 }
 .mode-label.hybrid {
-  color: #35c06a;
+  color: var(--search-fused);
+}
+/* A dead service answers everything with nothing, which reads exactly like a
+   question that has no answer; this says which of the two it is. */
+.offline {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0 8px 8px;
+  padding: 8px 9px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+.offline > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--danger);
+}
+.offline-text {
+  flex: 1;
+  min-width: 0;
+}
+.offline-text strong {
+  font-weight: 600;
+  color: var(--danger);
+}
+.offline-retry {
+  flex: none;
+  align-self: center;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+.offline-retry:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 22%, transparent);
+}
+.offline-retry:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+/* A list that is the embedding's nearest neighbours, not matches: one line
+   says so, so unrelated snippets cannot read as answers. */
+.approx {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0 8px 8px;
+  padding: 8px 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+.approx > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent);
+}
+.approx-text strong {
+  font-weight: 600;
+  color: var(--text);
 }
 .results {
   flex: 1;
@@ -671,12 +928,18 @@ function onWindowKeydown(event: KeyboardEvent) {
 /* The project a result belongs to, shown only when the search spans projects. */
 .result-project {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   max-width: 45%;
   font-size: 10.5px;
   color: var(--text-faint);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.result-project > svg {
+  flex: none;
 }
 .result-snippet {
   flex: 1;
@@ -686,6 +949,33 @@ function onWindowKeydown(event: KeyboardEvent) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* What the ranking was made of: one pill per retriever that found the row,
+   tinted with that retriever's colour — the same amber, blue and green the
+   header uses — so a list can be scanned by hue before a number is read. */
+.result-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.meta-tag {
+  padding: 0 5px;
+  line-height: 1.6;
+  border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  white-space: nowrap;
+}
+.meta-tag.lex {
+  color: var(--search-lex);
+}
+.meta-tag.vec {
+  color: var(--search-vec);
+}
+.meta-tag.fused {
+  color: var(--search-fused);
 }
 .empty {
   text-align: center;

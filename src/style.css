@@ -65,6 +65,16 @@
   --git-deleted: #cf222e;
   --git-modified: #9a6700;
   --git-renamed: #0969da;
+  /*
+   * The two retrievers and their agreement, in the colours the search header
+   * already uses for its mode: amber for the words (BM25), blue for the
+   * embeddings, green for the two ranking a result together. Read by the
+   * evidence pills under a result; the dark theme lifts them the way it lifts
+   * the change colours above.
+   */
+  --search-lex: #9a6700;
+  --search-vec: #0969da;
+  --search-fused: #1a7f37;
 }
 
 html[data-theme="dark"] {
@@ -85,6 +95,9 @@ html[data-theme="dark"] {
   --git-deleted: #f85149;
   --git-modified: #d29922;
   --git-renamed: #58a6ff;
+  --search-lex: #d29922;
+  --search-vec: #58a6ff;
+  --search-fused: #3fb950;
   --border: #3a3a3a;
   --border-strong: #4a4a4a;
   /*

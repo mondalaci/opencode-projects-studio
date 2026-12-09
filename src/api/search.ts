@@ -28,6 +28,10 @@ export interface ContentHit {
   bm25?: number
   /** The embedding retriever's distance, when it contributed to this hit. */
   distance?: number
+  /** Matching messages of this conversation the lexical retriever found. */
+  lexicalCount?: number
+  /** This conversation's messages among the embedding's nearest neighbours. */
+  vectorCount?: number
   snippet?: string
 }
 
@@ -45,6 +49,11 @@ export interface SearchAnswer {
   /** The retriever that actually ran; a hybrid request degrades to keyword. */
   mode: SearchMode
   results: ContentHit[]
+  /**
+   * No indexed word matched, so `results` are the embedding's nearest
+   * neighbours — offered as "closest by meaning", not as matches.
+   */
+  approximate?: boolean
   vector?: VectorState
 }
 
@@ -143,12 +152,18 @@ export function createSearchClient(options: SearchClientOptions) {
     mode: SearchMode = "hybrid",
     includePrivate?: string,
   ): Promise<SearchAnswer> {
-    const data = await request<{ mode?: SearchMode; results?: ContentHit[]; vector?: VectorState }>(
-      "/search",
-      { q: query, limit, directory, mode, includePrivate },
-      3000,
-    )
-    return { mode: data.mode ?? mode, results: data.results ?? [], vector: data.vector }
+    const data = await request<{
+      mode?: SearchMode
+      results?: ContentHit[]
+      approximate?: boolean
+      vector?: VectorState
+    }>("/search", { q: query, limit, directory, mode, includePrivate }, 3000)
+    return {
+      mode: data.mode ?? mode,
+      results: data.results ?? [],
+      approximate: Boolean(data.approximate),
+      vector: data.vector,
+    }
   }
 
   /** Health of the service, narrowed to the configured source. */

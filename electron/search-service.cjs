@@ -14,7 +14,11 @@
  * `mode=hybrid` runs both and fuses the two session rankings with reciprocal
  * rank fusion, which needs no calibration between a negative BM25 score and a
  * cosine distance. `mode=keyword` and `mode=vector` ask for one retriever
- * alone.
+ * alone. In a hybrid answer the semantic half can extend a lexical one but not
+ * claim a match on its own: when none of the query's words occur in scope its
+ * nearest neighbours are the corpus's background — an identifier no
+ * conversation mentions sits no closer than gibberish — so they come back as a
+ * short, explicitly approximate list instead of results.
  *
  * Each configured source database is opened READ-ONLY (WAL allows many
  * concurrent readers) and indexed into a private database. One listener serves
@@ -180,6 +184,8 @@ const RRF_K = 60
  * one drops the tail that only shares a topic with the query.
  */
 const VECTOR_WINDOW = 0.06
+/** How many conversations a hybrid answer offers when only meaning matched. */
+const APPROXIMATE_LIMIT = 5
 /** Dimension assumed before the model has reported its own. */
 const DEFAULT_DIMS = 384
 /** Re-embedding backoff after a failure, capped. */
@@ -367,18 +373,10 @@ function openIndex(file, options = {}) {
       .prepare("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(key, String(value))
 
-  const storedSchema = Number(readMeta("schema") ?? 0)
-  if (storedSchema !== SCHEMA_VERSION) {
-    db.exec(`
-      DROP TABLE IF EXISTS message_vec;
-      DROP TABLE IF EXISTS message_fts;
-      DROP TABLE IF EXISTS messages;
-      DROP TABLE IF EXISTS source_state;
-      DROP TABLE IF EXISTS live_sessions;
-    `)
-    writeMeta("schema", SCHEMA_VERSION)
-  }
-
+  // The module has to be loaded before the schema reset below: only the module
+  // that owns a virtual table can drop it, so `DROP TABLE message_vec` on a
+  // connection without sqlite-vec fails with "no such module: vec0" — which
+  // used to take the whole service down, not just the vectors.
   let vectors = false
   if (vectorExtension) {
     try {
@@ -387,6 +385,28 @@ function openIndex(file, options = {}) {
     } catch (error) {
       console.warn("[search] sqlite-vec failed to load, vectors disabled:", error?.message ?? error)
     }
+  }
+
+  const storedSchema = Number(readMeta("schema") ?? 0)
+  /** A `message_vec` that could not be dropped at all, because its module was missing. */
+  let staleVectors = readMeta("stale_vec") === "1"
+  if (storedSchema !== SCHEMA_VERSION) {
+    // Each drop stands alone: one table that cannot go must not cost the reset
+    // the rest of the index. A leftover `message_vec` is inert while nothing
+    // names it, but its rows no longer line up with `messages`, so it is marked
+    // for a rebuild rather than trusted.
+    for (const table of ["message_vec", "message_fts", "messages", "source_state", "live_sessions"]) {
+      try {
+        db.exec(`DROP TABLE IF EXISTS ${table}`)
+      } catch (error) {
+        console.warn(`[search] could not drop ${table}: ${error?.message ?? error}`)
+        if (table === "message_vec") {
+          staleVectors = true
+          writeMeta("stale_vec", "1")
+        }
+      }
+    }
+    writeMeta("schema", SCHEMA_VERSION)
   }
 
   db.exec(`
@@ -434,6 +454,14 @@ function openIndex(file, options = {}) {
   // turns out to produce a different width.
   vectorDims = Number(readMeta("embed_dims") ?? DEFAULT_DIMS) || DEFAULT_DIMS
   if (vectors) {
+    if (staleVectors) {
+      // The module is here this time, so the leftover table can go: its rowids
+      // belonged to the previous schema's messages, so every vector is remade.
+      db.exec("DROP TABLE IF EXISTS message_vec")
+      db.exec("UPDATE messages SET embedded = 0")
+      writeMeta("stale_vec", "0")
+      console.log("[search] rebuilt the vector table left behind by a missing module")
+    }
     db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS message_vec USING vec0(embedding float[${vectorDims}])`)
   }
 
@@ -900,8 +928,23 @@ function keywordRanked(query, source, directory, allow) {
     if (directory && info.directory !== directory) continue
     if (!visibleDirectory(info.directory, allow)) continue
     const current = best.get(hit.session_id)
-    if (!current || hit.score < current.score)
-      best.set(hit.session_id, { score: hit.score, snippet: hit.snippet, messageID: hit.message_id })
+    if (!current) {
+      best.set(hit.session_id, {
+        score: hit.score,
+        snippet: hit.snippet,
+        messageID: hit.message_id,
+        count: 1,
+      })
+      continue
+    }
+    // Every matching message is evidence of how strongly the conversation
+    // matches, even though only the best one names its score and snippet.
+    current.count++
+    if (hit.score < current.score) {
+      current.score = hit.score
+      current.snippet = hit.snippet
+      current.messageID = hit.message_id
+    }
   }
 
   return [...best.entries()]
@@ -934,12 +977,23 @@ async function vectorRanked(query, source, directory, allow) {
     if (directory && info.directory !== directory) continue
     if (!visibleDirectory(info.directory, allow)) continue
     const current = best.get(hit.session_id)
-    if (!current || hit.distance < current.distance)
+    if (!current) {
       best.set(hit.session_id, {
         distance: hit.distance,
         snippet: head(hit.text),
         messageID: hit.message_id,
+        count: 1,
       })
+      continue
+    }
+    // How many of the nearest messages this conversation contributed: more
+    // than one is a conversation that is *about* the query's subject.
+    current.count++
+    if (hit.distance < current.distance) {
+      current.distance = hit.distance
+      current.snippet = head(hit.text)
+      current.messageID = hit.message_id
+    }
   }
 
   return [...best.entries()]
@@ -964,22 +1018,30 @@ function head(text, length = 200) {
 function fuse(keyword, vector) {
   const fused = new Map()
   const add = (entry, weight) => {
+    const lexical = entry.distance == null
     const current = fused.get(entry.sessionID)
     if (current) {
       current.score += weight
       // A lexical snippet carries the matched terms, so it wins over the
       // opening of a vector hit.
       if (!current.snippet && entry.snippet) current.snippet = entry.snippet
-      if (entry.distance != null) current.distance = entry.distance
-      if (entry.score != null && entry.distance == null) current.bm25 = entry.score
+      if (!lexical) {
+        current.distance = entry.distance
+        current.vectorCount = entry.count
+      } else {
+        current.bm25 = entry.score
+        current.lexicalCount = entry.count
+      }
       return
     }
     fused.set(entry.sessionID, {
       sessionID: entry.sessionID,
       score: weight,
       snippet: entry.snippet,
-      bm25: entry.distance == null ? entry.score : undefined,
+      bm25: lexical ? entry.score : undefined,
       distance: entry.distance,
+      lexicalCount: lexical ? entry.count : undefined,
+      vectorCount: lexical ? undefined : entry.count,
     })
   }
 
@@ -1026,19 +1088,42 @@ async function search(query, source, limit, directory, requested = DEFAULT_MODE,
   // A retriever that failed is not a retriever that found nothing: a hybrid
   // answer that lost its semantic half says so rather than pretending.
   if (mode === "hybrid" && semantic === null) {
-    return { mode: "keyword", results: finish(lexical.slice(0, limit), source) }
+    return {
+      mode: "keyword",
+      results: finish(
+        lexical.slice(0, limit).map((entry) => ({
+          sessionID: entry.sessionID,
+          score: entry.score,
+          bm25: entry.score,
+          lexicalCount: entry.count,
+          snippet: entry.snippet,
+        })),
+        source,
+      ),
+    }
   }
 
   // Both lists are cut to the number of answers the caller asked for: a
   // retriever's tail is not evidence, and a deeper lexical list would otherwise
   // fill every slot and bury the semantic answer that was the point of hybrid.
   const depth = limit
+  // A hybrid answer with no lexical hit has nothing to say that it can call a
+  // match: the semantic nearest neighbours of a query whose words occur
+  // nowhere in scope are the corpus's background, an identifier no
+  // conversation mentions sitting no closer than gibberish. They are still
+  // worth offering — "water" for "liquid" is found by meaning alone — but as a
+  // short, explicitly approximate list, never as results that claim a match.
+  const approximate = mode === "hybrid" && lexical.length === 0 && semantic.length > 0
+  const semanticHits = approximate
+    ? trimVector(semantic, Math.min(limit, APPROXIMATE_LIMIT))
+    : trimVector(semantic, limit)
   const ranked =
     mode === "keyword"
       ? lexical.map((entry) => ({
           sessionID: entry.sessionID,
           score: entry.score,
           bm25: entry.score,
+          lexicalCount: entry.count,
           snippet: entry.snippet,
         }))
       : mode === "vector"
@@ -1046,11 +1131,12 @@ async function search(query, source, limit, directory, requested = DEFAULT_MODE,
             sessionID: entry.sessionID,
             score: entry.distance,
             distance: entry.distance,
+            vectorCount: entry.count,
             snippet: entry.snippet,
           }))
-        : fuse(lexical.slice(0, depth), trimVector(semantic, limit))
+        : fuse(lexical.slice(0, depth), semanticHits)
 
-  return { mode, results: finish(ranked.slice(0, limit), source) }
+  return { mode, approximate, results: finish(ranked.slice(0, limit), source) }
 }
 
 /** Turn fused or single-retriever entries into the API's result rows. */
@@ -1069,6 +1155,8 @@ function finish(entries, source) {
         score: entry.score,
         bm25: entry.bm25,
         distance: entry.distance,
+        lexicalCount: entry.lexicalCount,
+        vectorCount: entry.vectorCount,
         snippet: entry.snippet,
       },
     ]
@@ -1227,6 +1315,7 @@ async function handle(request, response) {
     return sendJSON(request, response, 200, {
       mode: answer.mode,
       requested: mode,
+      approximate: Boolean(answer.approximate),
       results: answer.results,
       vector: vectorState(),
     })
