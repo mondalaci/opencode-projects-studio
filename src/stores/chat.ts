@@ -127,6 +127,104 @@ function indexFor(messageID: string) {
 }
 
 /**
+ * Point a message's ordinals back at its blocks.
+ *
+ * The stream numbers a turn's text and reasoning parts from zero, in the order
+ * they were written, and `streamBlock` needs that number to find the block a
+ * delta extends. The map is built as blocks arrive, so a message that was read
+ * from the server instead — a conversation opened mid-turn, or one reconciled
+ * under a live turn — has no entries at all. Without them the next delta is
+ * taken for a new block and appended, splitting the part in two.
+ */
+function indexBlocks(message: AssistantMessage) {
+  const index = indexFor(message.id)
+  index.text.clear()
+  index.reasoning.clear()
+  let text = 0
+  let reasoning = 0
+  message.content.forEach((block, at) => {
+    if (block.type === "text") index.text.set(text++, at)
+    else if (block.type === "reasoning") index.reasoning.set(reasoning++, at)
+  })
+}
+
+/** Whether an assistant message is still being written. */
+function isStreaming(message: SessionMessage | undefined): message is AssistantMessage {
+  return message?.type === "assistant" && !message.time?.completed
+}
+
+/**
+ * Keep what the stream has written into a message the server has not finished.
+ *
+ * The server persists a part only when it ends: the stored copy of a running
+ * turn lists every part, but the one being written is empty. Taking that copy
+ * outright — which is what a reconcile did — dropped everything the reader had
+ * watched arrive, so switching windows and coming back restarted the thinking
+ * where the last read left it rather than where the model was. The fetched copy
+ * stays the base, because it is authoritative for the parts that have ended and
+ * for results that landed while the stream was quiet; only the empty in-flight
+ * tail is taken from the stream.
+ *
+ * The two lists are built in the order the parts were created, so a part sits at
+ * the same index in both. A mismatch means the stream missed a whole part, and
+ * then its positions are no longer trustworthy, so the server's copy is used
+ * as it stands.
+ */
+function keepStreamed(local: AssistantMessage, fetched: AssistantMessage): AssistantBlock[] {
+  const content: AssistantBlock[] = []
+  const shared = Math.min(local.content.length, fetched.content.length)
+  let aligned = true
+  for (let at = 0; at < shared; at++) {
+    const block = fetched.content[at]
+    const mine = local.content[at]
+    if (block.type !== mine.type) {
+      aligned = false
+      break
+    }
+    if (block.type === "text" && mine.type === "text") {
+      // The stored text is empty until the part ends, and equal to the stream's
+      // once it has: the longer one is the one that lost nothing.
+      content.push(block.text.length >= mine.text.length ? block : mine)
+      continue
+    }
+    if (block.type === "reasoning" && mine.type === "reasoning") {
+      content.push({
+        type: "reasoning",
+        text: block.text.length >= mine.text.length ? block.text : mine.text,
+        time: {
+          created: block.time?.created ?? mine.time?.created ?? Date.now(),
+          completed: block.time?.completed ?? mine.time?.completed,
+        },
+      })
+      continue
+    }
+    if (block.type === "tool" && mine.type === "tool") {
+      if (block.id !== mine.id) {
+        aligned = false
+        break
+      }
+      // Arguments stream the same way: the stored call carries none until it is
+      // made, so the card keeps the text the stream is drawing.
+      content.push(
+        block.state.status === "streaming" &&
+          mine.state.status === "streaming" &&
+          mine.state.input.length > block.state.input.length
+          ? mine
+          : block,
+      )
+      continue
+    }
+    content.push(block)
+  }
+  if (!aligned) return fetched.content
+  // A part the stream never saw — its start frame was lost — and a part the
+  // stream has already drawn past the server's last one cannot both exist, but
+  // only one of these slices is ever non-empty.
+  content.push(...fetched.content.slice(shared), ...local.content.slice(shared))
+  return content
+}
+
+/**
  * Fold a freshly fetched page into the loaded conversation.
  *
  * The list is the whole conversation, oldest first, and the server's copy is
@@ -134,11 +232,25 @@ function indexFor(messageID: string) {
  * loaded one with the same id. That is also how the optimistic copy of a message
  * just sent is swapped for the real record: the prompt response hands back the
  * id it was given. Older messages that are already loaded are left alone.
+ *
+ * The one exception is the message a turn is still writing: the server has not
+ * persisted its in-flight part yet, so replacing it would erase the thinking or
+ * the reply the reader is watching. Those two copies are merged instead, and the
+ * ordinal map is rebuilt from the result so the deltas that follow keep
+ * extending the same blocks (see `keepStreamed`).
  */
 function mergeMessages(current: SessionMessage[], fetched: SessionMessage[]): SessionMessage[] {
   if (!fetched.length) return current
   const byID = new Map(current.map((message) => [message.id, message]))
-  for (const message of fetched) byID.set(message.id, message)
+  for (const message of fetched) {
+    const local = byID.get(message.id)
+    const merged: SessionMessage =
+      isStreaming(local) && isStreaming(message) ? { ...message, content: keepStreamed(local, message) } : message
+    byID.set(message.id, merged)
+    // A message the turn is still writing takes deltas from here on, whether or
+    // not this view had a copy of it before.
+    if (isStreaming(merged)) indexBlocks(merged)
+  }
   // A placeholder is only ever standing in for a message the server has already
   // accepted, so once a page has arrived it has nothing left to do.
   for (const message of current) if (message.id.startsWith("local-")) byID.delete(message.id)
@@ -354,6 +466,10 @@ export function useChat() {
         client.activeSessions({ directory }).catch(() => null),
       ])
       messages.value = list
+      // A turn opened mid-flight writes into parts the server stored empty; the
+      // ordinals have to point at them or the first delta lands beside its part
+      // rather than in it.
+      for (const message of list) if (isStreaming(message)) indexBlocks(message)
       clearFailedIdleBanner()
       permissions.value = perms
       forms.value = formList
@@ -386,9 +502,10 @@ export function useChat() {
       if (currentSessionID.value !== sessionID) return
       // The conversation stays whole: the fetched page updates the messages it
       // carries and everything else already loaded is kept. Replacing the list
-      // outright would discard every page but this one.
+      // outright would discard every page but this one. The message the turn is
+      // still writing is merged rather than replaced, and `mergeMessages` leaves
+      // its ordinals pointing at the blocks it kept.
       messages.value = mergeMessages(messages.value, list)
-      streamIndex.clear()
       clearFailedIdleBanner()
       forms.value = formList
       // The stream reports changes only, so a turn whose terminal event was lost

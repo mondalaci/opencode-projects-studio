@@ -614,6 +614,15 @@ panel can show a progress bar over a conversation the studio is showing as idle
 for a few seconds — the panel polls, the studio listens — and why it catches up
 on its own rather than staying blank until the conversation is reopened.
 
+A re-read under a live turn is merged, not substituted. The server stores a part
+only when the part ends, so the stored copy of a running turn lists every part
+with the one being written still empty: taking that copy outright dropped the
+thinking (or the reply) the reader had watched arrive, and returning to the
+window showed it only from the moment of return. The stream's copy therefore
+supplies the empty in-flight tail, the server's copy stays authoritative for the
+parts that have ended, and the ordinals are re-pointed at the merged blocks so
+the deltas that follow keep extending the same ones.
+
 ## Reading a conversation
 
 The conversation's header carries the switch between the two ways of reading it.
