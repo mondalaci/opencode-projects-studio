@@ -16,6 +16,7 @@ import type { ProjectEntry } from "@/stores/projects"
 import { useSessionState } from "@/stores/sessionState"
 import { openRequests } from "@/stores/shortcuts"
 import { formatCost, relativeTime } from "@/utils/format"
+import { sessionTree, type SessionRow } from "@/utils/sessionTree"
 
 const app = useApp()
 const { entries, hiddenEntries, current } = app.projects
@@ -249,14 +250,72 @@ const splitStyle = computed(() => ({
   "--split-bottom": 1 - split.value,
 }))
 
-/** The open project's conversations, newest first (the list the server loaded). */
-const projectChats = computed<SessionInfo[]>(() => {
+/** The open project's conversations, as the store has them (the tree orders them). */
+const projectSessions = computed<SessionInfo[]>(() => {
   const directory = current.value
   if (!directory) return []
   // Events of every project arrive on the one global stream, so a row from
   // another project must not reach a list headed by this one.
-  return app.sessions.sorted.value.filter((chat) => (chat.location?.directory ?? directory) === directory)
+  return app.sessions.sessions.value.filter((chat) => (chat.location?.directory ?? directory) === directory)
 })
+
+/**
+ * The parents whose subagent sessions are folded away.
+ *
+ * Expanded by default: the tree is there to show what a turn spawned, so a list
+ * that starts folded would put the sessions behind a click nobody knows to make.
+ */
+const collapsed = ref<ReadonlySet<string>>(new Set())
+
+function toggleCollapsed(sessionID: string) {
+  const next = new Set(collapsed.value)
+  if (next.has(sessionID)) next.delete(sessionID)
+  else next.add(sessionID)
+  collapsed.value = next
+}
+
+/** The open project's list as a tree: each conversation with its sessions under it. */
+const projectTree = computed<SessionRow[]>(() => sessionTree(projectSessions.value, collapsed.value))
+
+/**
+ * Opening a session under a folded parent unfolds it.
+ *
+ * The open conversation can be a subagent one — a link or the panel's `/focus`
+ * can name it — and a tree that kept its parent folded would hide the row the
+ * header is describing. Only the act of opening one unfolds, so folding the
+ * parent afterwards is still the reader's call.
+ */
+watch(
+  () => app.sessions.currentID.value,
+  (sessionID) => {
+    if (!sessionID) return
+    const parentOf = new Map(projectSessions.value.map((session) => [session.id, session.parentID]))
+    let parentID = parentOf.get(sessionID)
+    if (!parentID) return
+    const next = new Set(collapsed.value)
+    let changed = false
+    const seen = new Set<string>()
+    while (parentID && !seen.has(parentID)) {
+      if (next.delete(parentID)) changed = true
+      seen.add(parentID)
+      parentID = parentOf.get(parentID)
+    }
+    if (changed) collapsed.value = next
+  },
+)
+
+/**
+ * Whether the open project has any subagent session at all, which is what the
+ * rows' chevron column is drawn for. A project without one keeps its rows
+ * exactly as they were, with no empty column of chevrons down the left edge.
+ */
+const projectHasChildren = computed(() => projectTree.value.some((row) => row.hasChildren))
+
+/** What a nested row says on hover: which agent spawned it. */
+function rowTitle(row: SessionRow): string | undefined {
+  if (row.depth === 0) return undefined
+  return row.session.agent ? `Subagent session · ${row.session.agent}` : "Subagent session"
+}
 
 /** Open one of the current project's conversations. */
 async function openProjectChat(chat: SessionInfo) {
@@ -643,16 +702,37 @@ function onKeydown(event: KeyboardEvent) {
       <div v-if="projectOpen" class="chat-list">
         <TransitionGroup name="chat">
           <div
-            v-for="chat in projectChats"
-            :key="chat.id"
+            v-for="row in projectTree"
+            :key="row.session.id"
             class="chat"
-            :class="{ current: chat.id === app.sessions.currentID.value }"
+            :class="{
+              current: row.session.id === app.sessions.currentID.value,
+              nested: row.depth > 0,
+            }"
+            :style="{ '--depth': row.depth }"
           >
-            <button class="chat-hit" @click="openProjectChat(chat)">
+            <!-- The tree's own control: a parent folds its sessions away, and
+                 a leaf keeps the column so every dot lines up. The column only
+                 exists when the project has sessions to fold. -->
+            <button
+              v-if="row.hasChildren"
+              class="tree-toggle"
+              :aria-expanded="!row.collapsed"
+              :title="row.collapsed ? 'Show subagent sessions' : 'Hide subagent sessions'"
+              @click="toggleCollapsed(row.session.id)"
+            >
+              <ChevronRight
+                :size="12"
+                class="tree-chevron"
+                :class="{ open: !row.collapsed }"
+              />
+            </button>
+            <span v-else-if="projectHasChildren" class="tree-slot"></span>
+            <button class="chat-hit" :title="rowTitle(row)" @click="openProjectChat(row.session)">
               <span class="chat-line">
-                <span class="state-dot" :class="stateFor(chat.id)" :title="reasonFor(chat.id)"></span>
+                <span class="state-dot" :class="stateFor(row.session.id)" :title="reasonFor(row.session.id)"></span>
                 <input
-                  v-if="isEditing(chat.id)"
+                  v-if="isEditing(row.session.id)"
                   :ref="setRenameInput"
                   v-model="editTitle"
                   class="rename"
@@ -661,21 +741,21 @@ function onKeydown(event: KeyboardEvent) {
                   @keydown.esc.prevent="cancelRename"
                   @blur="commitRename"
                 />
-                <span v-else class="chat-title">{{ chat.title || "Untitled" }}</span>
-                <span class="chat-time">{{ relativeTime(chatTime(chat)) }}</span>
+                <span v-else class="chat-title">{{ row.session.title || "Untitled" }}</span>
+                <span class="chat-time">{{ relativeTime(chatTime(row.session)) }}</span>
               </span>
             </button>
             <!-- Each chat carries its own actions, so the menu can never act on a
                  different conversation than the row it was opened from. -->
             <ConversationMenu
-              v-if="!isEditing(chat.id)"
-              @rename="startRename(chat)"
-              @delete="askDeleteChat(chat)"
+              v-if="!isEditing(row.session.id)"
+              @rename="startRename(row.session)"
+              @delete="askDeleteChat(row.session)"
             />
           </div>
         </TransitionGroup>
 
-        <p v-if="!projectChats.length" class="chats-note">
+        <p v-if="!projectTree.length" class="chats-note">
           {{ current ? "No conversations yet." : "No project open." }}
         </p>
       </div>
@@ -819,7 +899,12 @@ function onKeydown(event: KeyboardEvent) {
 }
 .chat {
   position: relative;
+  display: flex;
+  align-items: center;
   border-radius: var(--radius-sm);
+  /* A conversation with subagent sessions sits at the top level; each session
+     under it steps in by one column, so the branch is visible at a glance. */
+  padding-left: calc(var(--depth, 0) * 12px);
 }
 .chat:hover {
   background: var(--bg-hover);
@@ -844,13 +929,53 @@ function onKeydown(event: KeyboardEvent) {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
+  flex: 1;
   min-width: 0;
   padding: 5px 9px;
   border: none;
   background: transparent;
   border-radius: var(--radius-sm);
   text-align: left;
+}
+/* The tree's own column: a parent's chevron folds its sessions away, and a leaf
+   keeps the column as empty space so every state dot shares one left edge. */
+.tree-toggle,
+.tree-slot {
+  flex: none;
+  width: 16px;
+  align-self: stretch;
+}
+.tree-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+}
+.tree-toggle:hover {
+  color: var(--text);
+}
+.tree-chevron {
+  flex: none;
+  transition: transform 0.12s ease;
+}
+.tree-chevron.open {
+  transform: rotate(90deg);
+}
+/* A nested row is hung from its parent's column by a hairline running down past
+   it, so the pair reads as one branch rather than as an ordinary conversation
+   that happens to be indented. */
+.chat.nested::after {
+  content: "";
+  position: absolute;
+  left: calc((var(--depth) - 1) * 12px + 8px);
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+  pointer-events: none;
 }
 /* The two-line body of an all-projects row: the project over the subject. */
 .chat-lines {

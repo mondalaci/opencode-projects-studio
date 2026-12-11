@@ -31,13 +31,18 @@ reorganises it around projects instead of conversations:
   halves. Its header names the project in the same uppercase tracked accent
   eyebrow the all-projects rows wear, but the rows stay one line and carry only
   the subject — naming the same project on every row would just repeat the header
-  down the list. Beside the name sits the project's all-time spend, read from the
-  server's usage statistics rather than summed from the listed rows, which page at
-  fifty and would cap the total. That report walks the project's whole history to
-  answer it and the server serves nothing else meanwhile, so it is asked for once
-  the switch has settled rather than during it, and at most once a half minute:
-  the figure can trail a turn by that much, which a total is worth. The divider
-  between them drags to give either half more room
+  down the list. A subagent's session is no separate conversation to hunt for: it
+  is drawn under the conversation that spawned it, one column in and hung from a
+  hairline, in the order the agents were started, and a chevron on the parent
+  folds them away again. That chevron column only exists when the project has
+  such sessions, so a project whose turns never spawn an agent keeps the flat
+  list it always had. Beside the name sits the project's all-time spend, read
+  from the server's usage statistics rather than summed from the listed rows,
+  which page at fifty and would cap the total. That report walks the project's
+  whole history to answer it and the server serves nothing else meanwhile, so it
+  is asked for once the switch has settled rather than during it, and at most
+  once a half minute: the figure can trail a turn by that much, which a total is
+  worth. The divider between them drags to give either half more room
   (double-click evens them out, or focus it and use the arrows), and the share is
   remembered. The open project is chosen from the **project switcher** at the top
   of the bottom half (`Ctrl`+`R`, or `Alt`+`P`), which searches projects as it is
@@ -367,8 +372,9 @@ src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
   api/photos.ts      Client for the local Photos broker
   api/search.ts      Client for the in-process hybrid search
   utils/mentions.ts  Splits a prompt at its file mentions, for inline pictures
+  utils/sessionTree.ts  The sidebar's conversation list as a tree, parents with their subagent sessions under them
   components/
-    ChatsPanel.vue        The split sidebar: all projects' chats above, the open project's chats below
+    ChatsPanel.vue        The split sidebar: all projects' chats above, the open project's below as a tree with its subagent sessions
     ProjectPicker.vue     The bottom half's project switcher, and the Add project entry
     ProjectMenu.vue       Hide / unhide / delete actions of one project
     ConversationMenu.vue  Rename / delete actions of one conversation row
@@ -833,8 +839,12 @@ in the log, because settings will not persist for that run.
 - The all-projects half of the sidebar holds the newest 50 conversations across
   every project, read in one request; the bottom half holds the open project's
   newest 50, which is the list the app already loads when it opens the project.
-  Anything older is reachable through the conversation search (`Alt`+`F`), which
-  reads the whole history.
+  That one request reads a deeper page of the project's own stream — the newest
+  50 root conversations plus the subagent sessions that hang under them — so the
+  tree costs no extra round trip per parent. Anything older is reachable through
+  the conversation search (`Alt`+`F`), which reads the whole history. A subagent
+  session can be opened from its row like any conversation; the all-projects half
+  stays flat, since a session only ever belongs under its parent.
 - Opening a project that has no conversation yet creates its first one.
 - Renaming and deleting are on each conversation's own hover menu, in either
   half of the sidebar. Both act on the conversation's own project, so no project
