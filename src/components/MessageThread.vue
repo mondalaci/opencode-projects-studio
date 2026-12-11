@@ -153,8 +153,8 @@ function disarmFollow() {
 
 /**
  * How long after an input that can scroll the thread the offset moving is still
- * read as the reader's own doing: a wheel, a touch drag, a key, or a pointer held
- * down — on the thread, on its scrollbar, or on anything that moves the view.
+ * read as the reader's own doing: a wheel, a touch drag, a scroll key, a pointer
+ * on the thread's own furniture.
  *
  * A scroll event is not evidence of a reader. The browser moves the offset itself
  * whenever the thread's extent changes under it: a row above the fold re-lays out
@@ -167,9 +167,13 @@ function disarmFollow() {
  * that stops on its own, in the middle of a reply, with nothing to point at:
  * exactly the failure that came back after every previous fix.
  *
- * So the reader is what the input says, not what the offset says. The window is
- * generous because inertia outlives the gesture: a touch fling keeps scrolling
- * after the finger is up, and the thread has to keep recognizing it as theirs.
+ * So the reader is what the input says, not what the offset says — and what the
+ * input says is read for what it can actually do to this thread (see
+ * `onKeyIntent` and `onThread`), because a window opened by an input that cannot
+ * scroll it is how the follow kept turning off at the moment a reply was sent.
+ * The window is generous because inertia outlives the gesture: a touch fling
+ * keeps scrolling after the finger is up, and the thread has to keep recognizing
+ * it as theirs.
  */
 const INTENT_MS = 400
 let intentAt = -Infinity
@@ -177,6 +181,43 @@ let pressing = false
 
 function noteIntent() {
   intentAt = performance.now()
+}
+
+/**
+ * The keys the browser scrolls with, and the only ones whose press says anything
+ * about the thread's offset.
+ *
+ * The window used to hear every key, and that is what kept turning the follow
+ * off. `Enter` sends a reply, the composer collapses under the thread a frame
+ * later, and the browser moves the offset to keep the text under the reader
+ * still. That move, arriving inside the window the key had opened, was read as
+ * the reader going up the conversation — so the follow stood down at the exact
+ * moment the answer to that prompt began to stream, and the reply ran on below
+ * the fold for the rest of the turn, with nothing on screen to point at. That is
+ * the report this was written for. A letter typed into the composer is no more
+ * of a scroll than `Enter` is.
+ */
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "])
+
+/**
+ * Whether the key went to a field that owns it.
+ *
+ * A field takes the caret keys, the page keys and the space bar for itself, so
+ * none of them scroll the thread while it holds the focus — the composer most of
+ * all, where the reader writes the next prompt. A modified key is a shortcut
+ * rather than an edit, which is how `Alt`+`↓` steps the thread while the composer
+ * has the focus.
+ */
+function ownsKey(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.isContentEditable) return true
+  return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT"
+}
+
+function onKeyIntent(event: KeyboardEvent) {
+  if (!SCROLL_KEYS.has(event.key)) return
+  if (!event.altKey && !event.ctrlKey && !event.metaKey && ownsKey(event.target)) return
+  noteIntent()
 }
 
 /** Whether the thread moving right now is the reader's doing. */
@@ -386,7 +427,14 @@ function onScroll() {
   // either — not the reader. It says nothing about the follow: leave the state
   // alone and, while following, put the end back under them now rather than
   // waiting for the next growth to do it.
-  if (!readingNow()) {
+  //
+  // An offset that did not move at all is the same thing, and this one needs no
+  // input to prove it: nothing the reader does leaves the thread exactly where it
+  // was, while the thread growing, a turn folding away and the composer
+  // collapsing all raise a scroll event for it. Read as the reader's, one of
+  // those arriving in the window after `Enter` was the whole failure — the reply
+  // running on below the fold from the first frame of the turn.
+  if (!readingNow() || Math.abs(moved) < 0.5) {
     // Left at the end by the geometry, the follow belongs on: that is where a
     // conversation continues, and being at the end of it is not reading back.
     if (distance <= BOTTOM_EPSILON) armFollow()
@@ -486,28 +534,57 @@ function onTouchMove(event: TouchEvent) {
 }
 
 /**
- * The inputs that scroll the thread without passing through its wheel or touch
- * handlers: a key, the scrollbar, a jump the reader asked for somewhere else in
- * the window — a tick on the scrollbar, a hit in the find bar.
+ * Whether a press landed on the thread's own furniture: the thread itself, the
+ * scrollbar in its gutter, or the prompt buttons hung beside it.
  *
- * On the window rather than on the thread because a pointer on the scrollbar
- * belongs to the thread's own furniture, and a jump is usually a click on
- * something that is not in the thread at all. `pressing` is the long form of the
- * same thing: while a button is held the thread may be dragged for as long as the
- * reader likes, and the drag's scroll events have to keep counting as theirs.
+ * That is the only place a click or a drag can move the conversation, and so the
+ * only place a press says the reader is scrolling it. Scoped to that region on
+ * purpose: "anywhere in the window" included the composer, and a click on Send
+ * was then read as a scroll the moment the composer's own collapse moved the
+ * thread's geometry.
  */
-function onPress() {
-  pressing = true
-  noteIntent()
+function onThread(target: EventTarget | null): boolean {
+  const host = viewport.value?.parentElement ?? null
+  return !!host && target instanceof Node && host.contains(target)
+}
+
+/** Whether the pointer that is down, or just came up, was pressed on the thread. */
+let pressedThread = false
+
+/**
+ * The inputs that scroll the thread without passing through its wheel or touch
+ * handlers: a scroll key, the scrollbar, the prompt buttons hung beside the
+ * thread, a drag across the conversation itself.
+ *
+ * On the window rather than on the thread because a press on a prompt button is
+ * not delivered to the thread, and because a press that begins in the thread may
+ * end anywhere. What all of them share is that they can actually move this
+ * thread, which is what `onThread` asks — and why a press anywhere else in the
+ * window (the composer, the header, the sidebar) says nothing about the follow.
+ *
+ * `pressing` is the long form of the same thing: while a button is held the
+ * thread may be dragged for as long as the reader likes, and the drag's scroll
+ * events have to keep counting as theirs.
+ */
+function onPress(event: PointerEvent) {
+  pressedThread = onThread(event.target)
+  pressing = pressedThread
+  if (pressedThread) noteIntent()
 }
 
 function onRelease() {
   pressing = false
-  noteIntent()
+  // A release is the reader's scroll only where the press could have moved the
+  // thread. Every other click — Send, a project, a toolbar button — moves
+  // nothing, and the window it used to open was then blamed for the geometry
+  // that followed it.
+  if (pressedThread) noteIntent()
+  pressedThread = false
 }
 
 function onBlur() {
   pressing = false
+  pressedThread = false
 }
 
 /**
@@ -622,7 +699,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("pointerdown", onPress, true)
   window.removeEventListener("pointerup", onRelease, true)
   window.removeEventListener("pointercancel", onRelease, true)
-  window.removeEventListener("keydown", noteIntent, true)
+  window.removeEventListener("keydown", onKeyIntent, true)
   window.removeEventListener("blur", onBlur)
 })
 
@@ -702,7 +779,7 @@ onMounted(() => {
   window.addEventListener("pointerdown", onPress, true)
   window.addEventListener("pointerup", onRelease, true)
   window.addEventListener("pointercancel", onRelease, true)
-  window.addEventListener("keydown", noteIntent, true)
+  window.addEventListener("keydown", onKeyIntent, true)
   window.addEventListener("blur", onBlur)
   const place = currentSessionID.value ? places.get(currentSessionID.value) : undefined
   if (!place || place.pinned) armFollow()
