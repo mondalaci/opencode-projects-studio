@@ -22,6 +22,7 @@ import { Marked, type TokenizerAndRendererExtension } from "marked"
 import DOMPurify from "dompurify"
 import { FILE_PATH, MESSAGE_ID_HEADER, SESSION_ID, codeSpanLink, fileLink, messageIdLink, sessionLink } from "./linkify"
 import { mathExtensions } from "./math"
+import { chipExtensions } from "./chip"
 
 /**
  * An identifier in a reply, linked, as a marked inline extension.
@@ -73,9 +74,11 @@ const ALLOWED_URI = /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|f
 
 const renderer = new Marked({ gfm: true, breaks: true })
 renderer.use({
-  // A formula is claimed here too, before a `$` in the prose is taken for money.
+  // A formula is claimed here too, before a `$` in the prose is taken for money,
+  // and a chip before its braces are read as anything else.
   extensions: [
     ...mathExtensions(),
+    ...chipExtensions(),
     linkExtension("messageId", MESSAGE_ID_HEADER, messageIdLink),
     linkExtension("sessionId", SESSION_ID, sessionLink),
     linkExtension("filePath", FILE_PATH, fileLink),
