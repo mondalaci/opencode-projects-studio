@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue"
 import { Check, KeyRound, Loader2, Play, Square, Volume2 } from "lucide-vue-next"
+import AppTooltip from "./AppTooltip.vue"
 import { parsePronunciation } from "@/utils/pronunciation"
 import { priceLabel, useSpeech } from "@/stores/speech"
 import { heldModifier, registerPronunciation } from "@/stores/shortcuts"
@@ -199,18 +200,17 @@ onBeforeUnmount(() => {
         >
           <option v-for="voice in availableVoices" :key="voice" :value="voice">{{ voice }}</option>
         </select>
-        <button class="pr-btn" :class="{ active: slow }" :title="slow ? 'Slow playback on' : 'Slow playback off'" @click="setSlow(!slow)">
-          {{ slow ? "0.6×" : "1×" }}
-        </button>
-        <button
-          v-if="entries.length > 1"
-          class="pr-btn pr-all"
-          :title="playingAll ? 'Stop (Alt+V)' : 'Play all (Alt+V)'"
-          @click="playAll"
-        >
-          <Square v-if="playingAll" :size="13" />
-          <Play v-else :size="13" />
-        </button>
+        <AppTooltip :label="slow ? 'Slow playback on' : 'Slow playback off'">
+          <button class="pr-btn" :class="{ active: slow }" aria-label="Toggle slow playback" @click="setSlow(!slow)">
+            {{ slow ? "0.6×" : "1×" }}
+          </button>
+        </AppTooltip>
+        <AppTooltip v-if="entries.length > 1" :label="playingAll ? 'Stop' : 'Play all'" keys="Alt+V">
+          <button class="pr-btn pr-all" aria-label="Play all" @click="playAll">
+            <Square v-if="playingAll" :size="13" />
+            <Play v-else :size="13" />
+          </button>
+        </AppTooltip>
       </div>
     </div>
 

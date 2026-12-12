@@ -2,6 +2,7 @@
 import { computed } from "vue"
 import { ArrowLeft } from "lucide-vue-next"
 import { splitPath } from "@/utils/diff"
+import AppTooltip from "./AppTooltip.vue"
 
 /**
  * Header for whatever the centre pane is showing (a diff, or a file).
@@ -19,9 +20,11 @@ const dir = computed(() => splitPath(props.path).dir)
 
 <template>
   <header class="editor-head drag-region">
-    <button class="editor-icon" :title="closeTitle ?? 'Back to chat (Esc)'" @click="emit('close')">
-      <ArrowLeft :size="16" />
-    </button>
+    <AppTooltip :label="closeTitle ?? 'Back to chat'" keys="Esc">
+      <button class="editor-icon" aria-label="Back to chat" @click="emit('close')">
+        <ArrowLeft :size="16" />
+      </button>
+    </AppTooltip>
     <div class="paths">
       <span class="path-base">{{ base }}</span>
       <span v-if="dir" class="path-dir">{{ dir }}</span>

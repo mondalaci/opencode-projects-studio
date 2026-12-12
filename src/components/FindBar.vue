@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { ChevronDown, ChevronUp, X } from "lucide-vue-next"
 import { closeFind, findFocusRequest, findJumpRequest, findSeed, findSeedRequest } from "@/stores/find"
+import AppTooltip from "./AppTooltip.vue"
 
 /**
  * Find bar for the open conversation (Ctrl+F).
@@ -367,15 +368,21 @@ const position = computed(() => (count.value ? index.value + 1 : 0))
       <span class="find-count" :class="{ empty: query.trim() && !count }">
         {{ query.trim() ? `${position} / ${count}` : "" }}
       </span>
-      <button class="find-btn" title="Previous match (Shift+Enter)" :disabled="!count" @click="move(-1)">
-        <ChevronUp :size="15" />
-      </button>
-      <button class="find-btn" title="Next match (Enter)" :disabled="!count" @click="move(1)">
-        <ChevronDown :size="15" />
-      </button>
-      <button class="find-btn" title="Close (Esc)" @click="closeFind()">
-        <X :size="15" />
-      </button>
+      <AppTooltip label="Previous match" keys="Shift+Enter">
+        <button class="find-btn" :disabled="!count" aria-label="Previous match" @click="move(-1)">
+          <ChevronUp :size="15" />
+        </button>
+      </AppTooltip>
+      <AppTooltip label="Next match" keys="Enter">
+        <button class="find-btn" :disabled="!count" aria-label="Next match" @click="move(1)">
+          <ChevronDown :size="15" />
+        </button>
+      </AppTooltip>
+      <AppTooltip label="Close find" keys="Esc" align="end">
+        <button class="find-btn" aria-label="Close find" @click="closeFind()">
+          <X :size="15" />
+        </button>
+      </AppTooltip>
     </div>
     <p v-if="query.trim() && !count" class="find-empty">No matches</p>
   </div>

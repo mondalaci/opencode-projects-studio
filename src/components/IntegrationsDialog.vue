@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue"
 import { ArrowLeft, Check, ExternalLink, Pencil, Plus, Trash2, X } from "lucide-vue-next"
 import IntegrationForm from "./IntegrationForm.vue"
+import AppTooltip from "./AppTooltip.vue"
 import { useApp } from "@/stores/app"
 import {
   connectionStatus,
@@ -309,19 +310,22 @@ defineExpose({ start })
   <div v-if="integrations.open.value" class="integration-overlay" @click.self="integrations.hide()">
     <div class="integration-dialog" role="dialog" aria-modal="true" aria-label="Connect an integration">
       <header class="head">
-        <button
-          v-if="integrations.stage.value.kind !== 'list'"
-          type="button"
-          class="icon back"
-          title="Back (Esc)"
-          @click="integrations.stage.value.kind === 'done' ? integrations.hide() : integrations.back()"
-        >
-          <ArrowLeft :size="15" />
-        </button>
+        <AppTooltip v-if="integrations.stage.value.kind !== 'list'" label="Back" keys="Esc">
+          <button
+            type="button"
+            class="icon back"
+            aria-label="Back"
+            @click="integrations.stage.value.kind === 'done' ? integrations.hide() : integrations.back()"
+          >
+            <ArrowLeft :size="15" />
+          </button>
+        </AppTooltip>
         <h2>{{ title }}</h2>
-        <button type="button" class="icon" title="Close (Esc)" @click="integrations.hide()">
-          <X :size="14" />
-        </button>
+        <AppTooltip label="Close" keys="Esc" align="end">
+          <button type="button" class="icon" aria-label="Close" @click="integrations.hide()">
+            <X :size="14" />
+          </button>
+        </AppTooltip>
       </header>
 
       <!-- the integrations -->

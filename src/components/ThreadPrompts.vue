@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue"
 import { ArrowDown, ArrowUp, User } from "lucide-vue-next"
 import ShortcutBadge from "./ShortcutBadge.vue"
+import AppTooltip from "./AppTooltip.vue"
 import { useChat } from "@/stores/chat"
 import { promptSteps } from "@/stores/shortcuts"
 
@@ -302,33 +303,35 @@ onBeforeUnmount(() => detach?.())
     </div>
 
     <div class="steps top">
-      <button
-        type="button"
-        class="step float-pill"
-        :disabled="above === null"
-        title="Jump to your previous message (Alt+↑)"
-        aria-label="Jump to your previous message"
-        @click="jump(above)"
-      >
-        <User :size="13" />
-        <ArrowUp :size="12" />
-        <ShortcutBadge placement="inside" modifier="alt" key-label="↑" />
-      </button>
+      <AppTooltip label="Jump to your previous message" keys="Alt+↑" side="left">
+        <button
+          type="button"
+          class="step float-pill"
+          :disabled="above === null"
+          aria-label="Jump to your previous message"
+          @click="jump(above)"
+        >
+          <User :size="13" />
+          <ArrowUp :size="12" />
+          <ShortcutBadge placement="inside" modifier="alt" key-label="↑" />
+        </button>
+      </AppTooltip>
     </div>
 
     <div class="steps bottom">
-      <button
-        type="button"
-        class="step float-pill"
-        :disabled="below === null"
-        title="Jump to your next message (Alt+↓)"
-        aria-label="Jump to your next message"
-        @click="jump(below)"
-      >
-        <User :size="13" />
-        <ArrowDown :size="12" />
-        <ShortcutBadge placement="inside" modifier="alt" key-label="↓" />
-      </button>
+      <AppTooltip label="Jump to your next message" keys="Alt+↓" side="left">
+        <button
+          type="button"
+          class="step float-pill"
+          :disabled="below === null"
+          aria-label="Jump to your next message"
+          @click="jump(below)"
+        >
+          <User :size="13" />
+          <ArrowDown :size="12" />
+          <ShortcutBadge placement="inside" modifier="alt" key-label="↓" />
+        </button>
+      </AppTooltip>
     </div>
   </template>
 </template>

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { ArrowUp, Images, Paperclip, Square, TriangleAlert } from "lucide-vue-next"
 import SlashMenu from "./SlashMenu.vue"
 import ShortcutBadge from "./ShortcutBadge.vue"
+import AppTooltip from "./AppTooltip.vue"
 import ModelSelector from "./ModelSelector.vue"
 import VariantSelector from "./VariantSelector.vue"
 import Spinner from "./Spinner.vue"
@@ -912,21 +913,28 @@ function onKeydown(event: KeyboardEvent) {
             multiple
             @change="onFilePicked"
           />
-          <button type="button" class="attach" title="Attach files" @click="pickFiles">
-            <Paperclip :size="16" />
-          </button>
-          <button
+          <AppTooltip label="Attach files">
+            <button type="button" class="attach" aria-label="Attach files" @click="pickFiles">
+              <Paperclip :size="16" />
+            </button>
+          </AppTooltip>
+          <AppTooltip
             v-if="photos.available.value"
-            type="button"
-            class="attach photos"
-            :class="{ busy: photos.busy.value }"
-            :disabled="photos.busy.value"
-            :title="photosTitle"
-            @click="pickPhotos"
+            :label="photos.configured.value ? photosTitle : 'Attach from Google Photos'"
+            :hint="photos.configured.value ? undefined : 'No Google OAuth client found — see the README'"
           >
-            <Spinner v-if="photos.busy.value" :size="15" />
-            <Images v-else :size="16" />
-          </button>
+            <button
+              type="button"
+              class="attach photos"
+              :class="{ busy: photos.busy.value }"
+              :disabled="photos.busy.value"
+              aria-label="Attach from Google Photos"
+              @click="pickPhotos"
+            >
+              <Spinner v-if="photos.busy.value" :size="15" />
+              <Images v-else :size="16" />
+            </button>
+          </AppTooltip>
           <div class="control-group" title="Model and reasoning effort">
             <ModelSelector :grouped="selectedModelVariants.length ? 'start' : 'both'" />
             <template v-if="selectedModelVariants.length">
@@ -941,19 +949,22 @@ function onKeydown(event: KeyboardEvent) {
         <div class="bar-right">
           <!-- A question parks the turn without streaming, so "stop" must show
                there too: it withdraws the question and frees the run. -->
-          <button v-if="isBusy || awaitingUser" class="send stop" title="Stop (Alt+X)" @click="stop">
-            <ShortcutBadge modifier="alt" key-label="X" />
-            <Square :size="14" fill="currentColor" />
-          </button>
-          <button
-            v-else
-            class="send"
-            :disabled="(!draft.trim() && !attachments.length) || sending"
-            title="Send (Enter)"
-            @click="submit"
-          >
-            <ArrowUp :size="16" />
-          </button>
+          <AppTooltip v-if="isBusy || awaitingUser" label="Stop" keys="Alt+X" side="top">
+            <button class="send stop" aria-label="Stop" @click="stop">
+              <ShortcutBadge modifier="alt" key-label="X" />
+              <Square :size="14" fill="currentColor" />
+            </button>
+          </AppTooltip>
+          <AppTooltip v-else label="Send" keys="Enter" side="top">
+            <button
+              class="send"
+              :disabled="(!draft.trim() && !attachments.length) || sending"
+              aria-label="Send"
+              @click="submit"
+            >
+              <ArrowUp :size="16" />
+            </button>
+          </AppTooltip>
         </div>
       </div>
     </div>

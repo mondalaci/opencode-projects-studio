@@ -2,6 +2,7 @@
 import { onMounted } from "vue"
 import { Copy, Minus, Square, X } from "lucide-vue-next"
 import { desktopBridge } from "@/api/desktop"
+import AppTooltip from "./AppTooltip.vue"
 import { trackWindowState, windowMaximized as maximized } from "@/stores/desktopWindow"
 
 /**
@@ -22,21 +23,26 @@ onMounted(() => trackWindowState())
 
 <template>
   <div v-if="api" class="window-controls">
-    <button class="control" title="Minimize" aria-label="Minimize window" @click="api.minimize()">
-      <Minus :size="14" />
-    </button>
-    <button
-      class="control"
-      :title="maximized ? 'Restore' : 'Maximize'"
-      :aria-label="maximized ? 'Restore window' : 'Maximize window'"
-      @click="api.toggleMaximize()"
-    >
-      <Copy v-if="maximized" :size="11" />
-      <Square v-else :size="11" />
-    </button>
-    <button class="control close" title="Close" aria-label="Close window" @click="api.close()">
-      <X :size="14" />
-    </button>
+    <AppTooltip label="Minimize">
+      <button class="control" aria-label="Minimize window" @click="api.minimize()">
+        <Minus :size="14" />
+      </button>
+    </AppTooltip>
+    <AppTooltip :label="maximized ? 'Restore' : 'Maximize'">
+      <button
+        class="control"
+        :aria-label="maximized ? 'Restore window' : 'Maximize window'"
+        @click="api.toggleMaximize()"
+      >
+        <Copy v-if="maximized" :size="11" />
+        <Square v-else :size="11" />
+      </button>
+    </AppTooltip>
+    <AppTooltip label="Close">
+      <button class="control close" aria-label="Close window" @click="api.close()">
+        <X :size="14" />
+      </button>
+    </AppTooltip>
   </div>
 </template>
 

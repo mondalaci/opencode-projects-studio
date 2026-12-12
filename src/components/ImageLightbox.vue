@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { X } from "lucide-vue-next"
 import { closeImage, lightboxImage } from "@/stores/lightbox"
+import AppTooltip from "./AppTooltip.vue"
 
 /**
  * The enlarged view of an image from a conversation.
@@ -138,16 +139,21 @@ onBeforeUnmount(() => {
     @click="onClick"
   >
     <div class="tools">
-      <button
-        class="tool"
-        type="button"
-        :aria-pressed="actualSize"
-        :title="actualSize ? 'Fit to window (1)' : 'Actual size, 1:1 (1)'"
-        @click.stop="toggleActualSize()"
-      >
-        {{ actualSize ? "Fit" : "1:1" }}
-      </button>
-      <button class="close" type="button" title="Close (Esc)" @click.stop="closeImage()"><X :size="18" /></button>
+      <AppTooltip :label="actualSize ? 'Fit to window' : 'Actual size, 1:1'" keys="1">
+        <button
+          class="tool"
+          type="button"
+          :aria-pressed="actualSize"
+          @click.stop="toggleActualSize()"
+        >
+          {{ actualSize ? "Fit" : "1:1" }}
+        </button>
+      </AppTooltip>
+      <AppTooltip label="Close" keys="Esc" align="end">
+        <button class="close" type="button" aria-label="Close" @click.stop="closeImage()">
+          <X :size="18" />
+        </button>
+      </AppTooltip>
     </div>
     <div ref="stage" class="stage" :class="{ actual: actualSize }" @pointerdown="startPan">
       <img

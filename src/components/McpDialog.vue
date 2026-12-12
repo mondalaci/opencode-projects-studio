@@ -4,6 +4,7 @@ import { ExternalLink, X } from "lucide-vue-next"
 import { useApp } from "@/stores/app"
 import { actionLabel, errorText, statusLabel, statusTone, useMcp } from "@/stores/mcp"
 import type { McpServer } from "@/api/types"
+import AppTooltip from "./AppTooltip.vue"
 
 /**
  * The `/mcps` dialog: the MCP servers of the open project, and the one thing
@@ -121,9 +122,11 @@ function returnToBrowser() {
     <div class="mcp-dialog" role="dialog" aria-modal="true" aria-label="MCP servers">
       <header class="head">
         <h2>MCP servers</h2>
-        <button type="button" class="icon" title="Close (Esc)" @click="mcp.hide()">
-          <X :size="14" />
-        </button>
+        <AppTooltip label="Close" keys="Esc" align="end">
+          <button type="button" class="icon" aria-label="Close" @click="mcp.hide()">
+            <X :size="14" />
+          </button>
+        </AppTooltip>
       </header>
 
       <input

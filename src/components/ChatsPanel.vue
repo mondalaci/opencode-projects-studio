@@ -6,6 +6,7 @@ import ConversationMenu from "./ConversationMenu.vue"
 import ProjectMenu from "./ProjectMenu.vue"
 import ProjectPicker from "./ProjectPicker.vue"
 import ShortcutBadge from "./ShortcutBadge.vue"
+import AppTooltip from "./AppTooltip.vue"
 import Spinner from "./Spinner.vue"
 import Splitter from "./Splitter.vue"
 import { projectDeleteAvailable } from "@/api/desktop"
@@ -665,14 +666,15 @@ function onKeydown(event: KeyboardEvent) {
          searchable project list from here. -->
     <section class="project-section" :class="{ collapsed: !projectOpen }">
       <header class="project-head">
-        <button
-          class="project-toggle"
-          :aria-expanded="projectOpen"
-          :title="projectOpen ? 'Hide chats (Alt+L)' : 'Show chats (Alt+L)'"
-          @click="projectOpen = !projectOpen"
-        >
-          <ChevronRight :size="13" class="project-chevron" :class="{ open: projectOpen }" />
-        </button>
+        <AppTooltip :label="projectOpen ? 'Hide chats' : 'Show chats'" keys="Alt+L" align="start">
+          <button
+            class="project-toggle"
+            :aria-expanded="projectOpen"
+            @click="projectOpen = !projectOpen"
+          >
+            <ChevronRight :size="13" class="project-chevron" :class="{ open: projectOpen }" />
+          </button>
+        </AppTooltip>
         <ProjectPicker />
         <span
           v-if="activeProject?.archived"

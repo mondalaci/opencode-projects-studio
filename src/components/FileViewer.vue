@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { FileDiff, RefreshCw } from "lucide-vue-next"
 import EditorHeader from "./EditorHeader.vue"
+import AppTooltip from "./AppTooltip.vue"
 import Markdown from "./Markdown.vue"
 import Spinner from "./Spinner.vue"
 import { openImage } from "@/stores/lightbox"
@@ -116,10 +117,16 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
         <span v-if="view.binary && view.size" class="tag">{{ formatBytes(view.size) }}</span>
       </template>
       <template #actions>
-        <button v-if="changed" class="editor-icon" title="Show uncommitted changes" @click="showDiff">
-          <FileDiff :size="15" />
-        </button>
-        <button class="editor-icon" title="Reload file" @click="viewer.reload()"><RefreshCw :size="15" /></button>
+        <AppTooltip v-if="changed" label="Show uncommitted changes">
+          <button class="editor-icon" aria-label="Show uncommitted changes" @click="showDiff">
+            <FileDiff :size="15" />
+          </button>
+        </AppTooltip>
+        <AppTooltip label="Reload file">
+          <button class="editor-icon" aria-label="Reload file" @click="viewer.reload()">
+            <RefreshCw :size="15" />
+          </button>
+        </AppTooltip>
       </template>
     </EditorHeader>
 

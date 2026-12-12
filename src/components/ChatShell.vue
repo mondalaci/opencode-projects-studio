@@ -16,6 +16,8 @@ import FileViewer from "./FileViewer.vue"
 import FindBar from "./FindBar.vue"
 import ImageLightbox from "./ImageLightbox.vue"
 import NotificationMenu from "./NotificationMenu.vue"
+import ShortcutBadge from "./ShortcutBadge.vue"
+import AppTooltip from "./AppTooltip.vue"
 import { useApp } from "@/stores/app"
 import { useFileViewer } from "@/stores/fileViewer"
 import { startFilter, stopFilter } from "@/stores/filter"
@@ -359,6 +361,10 @@ function onKeyDown(event: KeyboardEvent) {
       event.preventDefault()
       togglePronunciation()
       break
+    case shortcutKeys.theme:
+      event.preventDefault()
+      toggleTheme()
+      break
     case shortcutKeys.stop:
       event.preventDefault()
       // Stop has a second meaning: with nothing running and nothing typed, the
@@ -465,55 +471,65 @@ onBeforeUnmount(() => {
       <template v-else>
         <header class="topbar drag-region">
           <div class="heading">
-            <span v-if="projectLabel" class="heading-project" :title="app.server.directory.value">{{ projectLabel }}</span>
+            <AppTooltip v-if="projectLabel" :label="projectLabel" :hint="app.server.directory.value">
+              <span class="heading-project">{{ projectLabel }}</span>
+            </AppTooltip>
             <span v-if="projectLabel" class="heading-sep" aria-hidden="true">›</span>
             <h1 class="title">{{ title }}</h1>
           </div>
           <div v-if="current" class="stats">
-            <span v-if="conversationDate" class="stat" :title="conversationDateTitle">{{ conversationDate }}</span>
+            <AppTooltip v-if="conversationDate" :label="conversationDateTitle">
+              <span class="stat">{{ conversationDate }}</span>
+            </AppTooltip>
             <span v-if="conversationDate" class="stat-divider">·</span>
-            <span class="stat" :title="costTitle">{{ formatCost(sessionCost) }}</span>
+            <AppTooltip :label="costTitle">
+              <span class="stat">{{ formatCost(sessionCost) }}</span>
+            </AppTooltip>
             <span class="stat-divider">·</span>
-            <span class="stat" :class="{ warn: contextPercent >= 80 }" :title="contextTitle">
-              {{ contextLabel }}
-            </span>
+            <AppTooltip :label="contextTitle">
+              <span class="stat" :class="{ warn: contextPercent >= 80 }">
+                {{ contextLabel }}
+              </span>
+            </AppTooltip>
             <span class="stat-divider">·</span>
-            <span class="stat" :title="tokensPerSecondTitle">{{ formatTokensPerSecond(tokensPerSecond) }}</span>
+            <AppTooltip :label="tokensPerSecondTitle">
+              <span class="stat">{{ formatTokensPerSecond(tokensPerSecond) }}</span>
+            </AppTooltip>
           </div>
-          <button
-            class="mode-btn"
-            :class="{ on: compactReading }"
-            :title="compactReading ? 'Show every step' : 'Compact view: text only'"
-            :aria-label="compactReading ? 'Show every step' : 'Compact view: text only'"
-            @click="toggleReadingMode()"
-          >
-            <Rows3 v-if="compactReading" :size="16" />
-            <MessageSquareText v-else :size="16" />
-          </button>
-          <button
-            class="theme-btn"
-            :title="theme === 'dark' ? 'Light theme' : 'Dark theme'"
-            aria-label="Toggle dark mode"
-            @click="toggleTheme()"
-          >
-            <Sun v-if="theme === 'dark'" :size="16" />
-            <Moon v-else :size="16" />
-          </button>
+          <AppTooltip :label="compactReading ? 'Show every step' : 'Compact view: text only'">
+            <button
+              class="mode-btn"
+              :class="{ on: compactReading }"
+              :aria-label="compactReading ? 'Show every step' : 'Compact view: text only'"
+              @click="toggleReadingMode()"
+            >
+              <Rows3 v-if="compactReading" :size="16" />
+              <MessageSquareText v-else :size="16" />
+            </button>
+          </AppTooltip>
+          <AppTooltip :label="theme === 'dark' ? 'Light theme' : 'Dark theme'" keys="Alt+D">
+            <button class="theme-btn" aria-label="Toggle dark mode" @click="toggleTheme()">
+              <Sun v-if="theme === 'dark'" :size="16" />
+              <Moon v-else :size="16" />
+              <ShortcutBadge placement="inside" modifier="alt" key-label="D" />
+            </button>
+          </AppTooltip>
           <NotificationMenu
             :muted="attention.muted.value"
             @toggle="attention.toggleMute()"
             @test="attention.testSound()"
           />
-          <button
-            class="app-btn"
-            :class="{ active: sessionCopied }"
-            :title="current ? `Copy session id (${current.id})` : 'No conversation open'"
-            aria-label="Copy session id"
-            @click="copySessionID"
-          >
-            <Check v-if="sessionCopied" :size="16" />
-            <Hash v-else :size="16" />
-          </button>
+          <AppTooltip :label="current ? 'Copy session id' : 'No conversation open'" :hint="current?.id">
+            <button
+              class="app-btn"
+              :class="{ active: sessionCopied }"
+              aria-label="Copy session id"
+              @click="copySessionID"
+            >
+              <Check v-if="sessionCopied" :size="16" />
+              <Hash v-else :size="16" />
+            </button>
+          </AppTooltip>
         </header>
 
         <FindBar v-if="findOpen" />
@@ -537,16 +553,16 @@ onBeforeUnmount(() => {
                ends above the composer, and this is chrome for the whole pane. It
                takes the same right inset as the step buttons the thread draws,
                so the three stand in one column. -->
-          <button
-            v-if="contentBelow"
-            type="button"
-            class="to-bottom float-pill"
-            title="Scroll to the end of the conversation"
-            aria-label="Scroll to the end of the conversation"
-            @click="requestScrollToBottom()"
-          >
-            <ArrowDownToLine :size="14" />
-          </button>
+          <AppTooltip v-if="contentBelow" label="Scroll to the end of the conversation" side="top">
+            <button
+              type="button"
+              class="to-bottom float-pill"
+              aria-label="Scroll to the end of the conversation"
+              @click="requestScrollToBottom()"
+            >
+              <ArrowDownToLine :size="14" />
+            </button>
+          </AppTooltip>
         </div>
       </template>
     </main>
@@ -713,6 +729,11 @@ onBeforeUnmount(() => {
 }
 .stat-divider {
   opacity: 0.5;
+}
+/* A containing block for its key badge, or the badge anchors to the header and
+   lands on top of a neighbour. */
+.theme-btn {
+  position: relative;
 }
 .app-btn,
 .theme-btn,

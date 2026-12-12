@@ -87,6 +87,11 @@ export const shortcutKeys = {
   effort: "KeyE",
   tools: "KeyT",
   pronounce: "KeyV",
+  /**
+   * `D` for dark mode: the toggle swaps the two themes, and the letter names what
+   * the key does rather than the theme it happens to leave on screen.
+   */
+  theme: "KeyD",
   stop: "KeyX",
   /**
    * Stepping through the conversation's prompts.

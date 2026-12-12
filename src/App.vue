@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue"
+import { TooltipProvider } from "reka-ui"
 import ChatShell from "./components/ChatShell.vue"
 import InstancePicker from "./components/InstancePicker.vue"
 import LinkPreview from "./components/LinkPreview.vue"
@@ -40,17 +41,23 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div v-if="booting" class="booting">
-    <Spinner :size="22" />
-  </div>
-  <InstancePicker v-else-if="!connected" />
-  <ChatShell v-else />
-  <!-- The window draws no status bar of its own, so a link's destination is
-       announced beside the pointer instead. -->
-  <LinkPreview />
-  <!-- The window is frameless, so the grips that resize it are drawn here, in
-       every screen, on top of everything else. -->
-  <WindowResizeHandles />
+  <!-- The shared tooltip timing for every control in the app: long enough that a
+       pointer crossing the chrome does not pop one open, short enough that
+       resting on a control feels answered, and the skip delay lets a reader run
+       along a row of buttons without waiting again each time. -->
+  <TooltipProvider :delay-duration="450" :skip-delay-duration="120">
+    <div v-if="booting" class="booting">
+      <Spinner :size="22" />
+    </div>
+    <InstancePicker v-else-if="!connected" />
+    <ChatShell v-else />
+    <!-- The window draws no status bar of its own, so a link's destination is
+         announced beside the pointer instead. -->
+    <LinkPreview />
+    <!-- The window is frameless, so the grips that resize it are drawn here, in
+         every screen, on top of everything else. -->
+    <WindowResizeHandles />
+  </TooltipProvider>
 </template>
 
 <style scoped>

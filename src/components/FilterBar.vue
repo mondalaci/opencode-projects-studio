@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue"
 import { X } from "lucide-vue-next"
 import { filterRequest } from "@/stores/filter"
+import AppTooltip from "./AppTooltip.vue"
 
 /**
  * Incremental filter bar for the source-control list (Ctrl+P).
@@ -107,7 +108,9 @@ const filtered = computed(() => props.shown !== props.total)
           @keydown="onKeydown"
         />
         <span v-if="filtered" class="filter-count">{{ shown }}/{{ total }}</span>
-        <button class="editor-icon" title="Clear filter (Esc)" @click="clear"><X :size="14" /></button>
+        <AppTooltip label="Clear filter" keys="Esc">
+          <button class="editor-icon" aria-label="Clear filter" @click="clear"><X :size="14" /></button>
+        </AppTooltip>
       </div>
     </div>
   </div>

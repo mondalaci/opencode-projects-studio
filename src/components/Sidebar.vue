@@ -2,6 +2,7 @@
 import { computed } from "vue"
 import { MessageSquarePlus, Search } from "lucide-vue-next"
 import ShortcutBadge from "./ShortcutBadge.vue"
+import AppTooltip from "./AppTooltip.vue"
 import ChatsPanel from "./ChatsPanel.vue"
 import SidebarSearch from "./SidebarSearch.vue"
 import { useApp } from "@/stores/app"
@@ -24,19 +25,22 @@ const archivedActive = computed(() => app.projects.isArchived(app.server.directo
            is gone so nothing is spent on a strip that holds only a logo. -->
       <div class="grip drag-region" aria-hidden="true"></div>
       <div class="actions">
-        <button class="icon" title="Search conversations (Alt+F)" @click="openSearch()">
-          <Search :size="16" />
-          <ShortcutBadge placement="inside" modifier="alt" key-label="F" />
-        </button>
-        <button
-          class="icon"
-          :disabled="archivedActive"
-          :title="archivedActive ? 'Archived project — its folder no longer exists' : 'New chat (Alt+N)'"
-          @click="newChat()"
+        <AppTooltip label="Search conversations" keys="Alt+F">
+          <button class="icon" aria-label="Search conversations" @click="openSearch()">
+            <Search :size="16" />
+            <ShortcutBadge placement="inside" modifier="alt" key-label="F" />
+          </button>
+        </AppTooltip>
+        <AppTooltip
+          label="New chat"
+          keys="Alt+N"
+          :hint="archivedActive ? 'Archived project — its folder no longer exists' : undefined"
         >
-          <MessageSquarePlus :size="17" />
-          <ShortcutBadge placement="inside" modifier="alt" key-label="N" />
-        </button>
+          <button class="icon" :disabled="archivedActive" aria-label="New chat" @click="newChat()">
+            <MessageSquarePlus :size="17" />
+            <ShortcutBadge placement="inside" modifier="alt" key-label="N" />
+          </button>
+        </AppTooltip>
       </div>
 
       <p v-if="notice" class="notice" title="Dismiss" @click="clearNotice()">{{ notice }}</p>

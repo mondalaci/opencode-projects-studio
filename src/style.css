@@ -85,6 +85,9 @@ html[data-theme="dark"] {
   --bg-input: #303030;
   --bg-hover: #2f2f2f;
   --bg-active: #383838;
+  /* The tooltip floats over the header and the thread alike, so it is lifted one
+     step past the menu surface (--bg-elevated) in this theme. */
+  --tooltip-bg: #343434;
   --bubble-user: #303030;
   --bubble-assistant: transparent;
   --text: #ececec;
@@ -131,6 +134,8 @@ html[data-theme="light"] {
   --bg-input: #ffffff;
   --bg-hover: #ececec;
   --bg-active: #e3e3e4;
+  /* White, as a menu is, so the border and the shadow do the lifting. */
+  --tooltip-bg: #ffffff;
   --bubble-user: #f1f1f2;
   --bubble-assistant: transparent;
   --text: #1c1c1e;
@@ -770,6 +775,69 @@ html[data-theme="dark"] :is(.editor-code, .hljs-themed) .hljs-tag {
   z-index: 3;
   pointer-events: none;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+/*
+ * The app's own tooltip (AppTooltip.vue): a label with the shortcut that fires
+ * the control, rendered as key chips. Global, because reka-ui portals the content
+ * out of its component's subtree, where a scoped rule cannot reach it.
+ *
+ * It appears as it is: no fade or scale, so the answer is on screen the moment
+ * the pointer settles rather than a beat later.
+ */
+.studio-tooltip {
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 260px;
+  padding: 6px 9px;
+  background: var(--tooltip-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.studio-tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.studio-tooltip-label {
+  /* A path has no spaces to break at, so it is allowed to break anywhere rather
+     than push past the tooltip's width. */
+  overflow-wrap: anywhere;
+}
+.studio-tooltip-keys {
+  display: inline-flex;
+  gap: 3px;
+  flex: none;
+  margin-left: auto;
+}
+.studio-tooltip-keys kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  /* A lift off the tooltip's own surface, mixed from the ink so it darkens in the
+     light theme and lightens in the dark one. */
+  border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+}
+.studio-tooltip-hint {
+  max-width: 240px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
 }
 .opencode-dialog {
   position: fixed;

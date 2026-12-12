@@ -374,6 +374,7 @@ src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
   utils/mentions.ts  Splits a prompt at its file mentions, for inline pictures
   utils/sessionTree.ts  The sidebar's conversation list as a tree, parents with their subagent sessions under them
   components/
+    AppTooltip.vue        The app's own tooltip: a label with its shortcut drawn as key chips
     ChatsPanel.vue        The split sidebar: all projects' chats above, the open project's below as a tree with its subagent sessions
     ProjectPicker.vue     The bottom half's project switcher, and the Add project entry
     ProjectMenu.vue       Hide / unhide / delete actions of one project
@@ -694,6 +695,10 @@ holding either one reveals both, so reaching for `Ctrl` to find the filters also
 shows that `Alt`+`A` jumps to the next conversation that needs you. Each badge
 names its own modifier, so a letter never appears next to the wrong one.
 
+Resting on a control that has a shortcut shows the app's own tooltip — the
+control's name with the keys drawn beside it as chips — rather than the
+browser's plain title box.
+
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl`+`F` | Find in the open conversation (browser-style find bar) |
@@ -710,6 +715,7 @@ names its own modifier, so a letter never appears next to the wrong one.
 | `Alt`+`F` | Search conversations; again to focus the field, and once the field has focus, to toggle the project scope |
 | `Alt`+`M` / `Alt`+`E` | Model / effort |
 | `Alt`+`C` | Focus the composer |
+| `Alt`+`D` | Toggle dark / light mode |
 | `Alt`+`X` | Stop the current turn |
 | `Alt`+`↑` / `Alt`+`↓` | Jump to your previous / next message in the conversation |
 | `Esc` | Close the open diff or search page, or clear a sidebar filter (ending a Ctrl+P preview) |

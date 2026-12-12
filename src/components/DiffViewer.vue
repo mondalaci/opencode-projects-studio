@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { Columns2, RefreshCw, Rows3 } from "lucide-vue-next"
 import DiffOverview from "./DiffOverview.vue"
 import EditorHeader from "./EditorHeader.vue"
+import AppTooltip from "./AppTooltip.vue"
 import Spinner from "./Spinner.vue"
 import { useGit } from "@/stores/git"
 import { changedRanges, expandToFullFile, hunksToRows, splitPath, toSplitRows, type ChangeRange, type DiffLine, type FileRow } from "@/utils/diff"
@@ -182,19 +183,31 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
         <span v-if="!showsWholeFile" class="elided" title="The file was too large to show in full">hunks only</span>
       </template>
       <template #actions>
-        <div v-if="parsed" class="stat" :title="`${parsed.additions} added, ${parsed.deletions} removed`">
-          <span class="add">+{{ parsed.additions }}</span>
-          <span class="del">−{{ parsed.deletions }}</span>
-        </div>
-        <button
-          class="editor-icon"
-          :title="view === 'split' ? 'Switch to unified view' : 'Switch to split view'"
-          @click="view = view === 'split' ? 'unified' : 'split'"
+        <AppTooltip
+          v-if="parsed"
+          :label="`${parsed.additions} added, ${parsed.deletions} removed`"
+          align="end"
         >
-          <Rows3 v-if="view === 'split'" :size="15" />
-          <Columns2 v-else :size="15" />
-        </button>
-        <button class="editor-icon" title="Reload diff" @click="git.reloadDiff()"><RefreshCw :size="15" /></button>
+          <div class="stat">
+            <span class="add">+{{ parsed.additions }}</span>
+            <span class="del">−{{ parsed.deletions }}</span>
+          </div>
+        </AppTooltip>
+        <AppTooltip :label="view === 'split' ? 'Switch to unified view' : 'Switch to split view'">
+          <button
+            class="editor-icon"
+            aria-label="Switch diff layout"
+            @click="view = view === 'split' ? 'unified' : 'split'"
+          >
+            <Rows3 v-if="view === 'split'" :size="15" />
+            <Columns2 v-else :size="15" />
+          </button>
+        </AppTooltip>
+        <AppTooltip label="Reload diff">
+          <button class="editor-icon" aria-label="Reload diff" @click="git.reloadDiff()">
+            <RefreshCw :size="15" />
+          </button>
+        </AppTooltip>
       </template>
     </EditorHeader>
 
