@@ -159,22 +159,125 @@ async function sides(root, relative, scope) {
   return { oldText: old.text, newText: next.text, complete: !old.tooLarge && !next.tooLarge }
 }
 
-/** Working-tree status for the repository containing `dir`. */
-async function status(dir) {
+/**
+ * Working-tree status for the repository containing `dir`.
+ *
+ * `light` skips the unpushed count, which costs three more git invocations and
+ * is not worth it when many repositories are scanned at once (see `subrepos`).
+ */
+async function status(dir, { light = false } = {}) {
   const repo = await repoInfo(dir)
   if (!repo.isRepo) return { ...repo, files: [], unpushed: { count: 0, upstream: null } }
+  return statusAt(repo.root, { light })
+}
 
+/** Status of a directory already known to be a work-tree root. */
+async function statusAt(root, { light = false } = {}) {
+  const name = path.basename(root) || root
   // `--no-optional-locks` is a global git option, so it must precede the
   // subcommand; putting it after `status` makes git reject the whole command.
-  const [res, up] = await Promise.all([
+  const [res, up, branch, head] = await Promise.all([
     git(
-      ["-C", repo.root, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+      ["-C", root, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
       { timeoutMs: 30_000 },
     ),
-    unpushed(repo.root),
+    light ? { count: 0, upstream: null } : unpushed(root),
+    git(["-C", root, "rev-parse", "--abbrev-ref", "HEAD"]),
+    git(["-C", root, "rev-parse", "--short", "HEAD"]),
   ])
-  if (!res.ok) return { ...repo, files: [], unpushed: up, error: res.stderr.trim() || "git status failed" }
-  return { ...repo, files: parsePorcelain(res.stdout), unpushed: up }
+  const info = {
+    isRepo: true,
+    root,
+    name,
+    branch: branch.ok ? branch.stdout.trim() : null,
+    head: head.ok ? head.stdout.trim() : null,
+  }
+  if (!res.ok) return { ...info, files: [], unpushed: up, error: res.stderr.trim() || "git status failed" }
+  return { ...info, files: parsePorcelain(res.stdout), unpushed: up }
+}
+
+/** How many sub-repositories one scan will report on. */
+const MAX_SUBREPOS = 40
+
+/**
+ * The immediate child directories of `dir` that are work-tree roots of their
+ * own.
+ *
+ * A project folder often holds several checkouts — `~/projects/uhk` with
+ * `firmware/`, `agent/` and `posts/` — and is not itself a repository. Each of
+ * those is found here so the panel can report on all of them instead of saying
+ * there is nothing to show.
+ *
+ * The `.git` probe is what keeps this cheap: a work tree root always has one,
+ * as a directory in a clone and as a file in a submodule or linked worktree, so
+ * the ordinary folders around them are skipped without spawning git.
+ */
+async function childRepoRoots(dir) {
+  let entries
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+
+  const dirs = []
+  for (const entry of entries) {
+    if (entry.name === ".git") continue
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      dirs.push(full)
+    } else if (entry.isSymbolicLink()) {
+      // A checkout reached through a symlink is still a checkout.
+      try {
+        if ((await fs.stat(full)).isDirectory()) dirs.push(full)
+      } catch {
+        /* dangling link */
+      }
+    }
+  }
+
+  const roots = await Promise.all(
+    dirs.map(async (full) => {
+      try {
+        await fs.stat(path.join(full, ".git"))
+        return full
+      } catch {
+        return null
+      }
+    }),
+  )
+  return roots.filter((full) => full !== null).slice(0, MAX_SUBREPOS)
+}
+
+/**
+ * The uncommitted work of the repositories directly under a project folder that
+ * is not itself a repository.
+ *
+ * Inside a repository this reports `isRepo: true` and no repos: that folder's
+ * own status is the whole answer, and grouping would only duplicate it.
+ */
+async function subrepos(dir) {
+  if (typeof dir !== "string" || !dir.trim()) return { isRepo: false, reason: "no directory", repos: [] }
+
+  const info = await repoInfo(dir)
+  if (info.isRepo) return { isRepo: true, repos: [] }
+
+  const roots = await childRepoRoots(dir)
+  const results = await Promise.all(roots.map((root) => statusAt(root, { light: true })))
+  const repos = results
+    .filter((result) => result.isRepo)
+    .map((result) => ({
+      dir: result.root,
+      name: result.name,
+      root: result.root,
+      branch: result.branch ?? null,
+      head: result.head ?? null,
+      files: result.files,
+      error: result.error,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+
+  return { isRepo: false, reason: info.reason, repos }
 }
 
 /** Resolve a repo-relative path and refuse anything outside the repository. */
@@ -265,4 +368,4 @@ async function unstage(dir, relative) {
   return fallback.ok ? { ok: true } : { ok: false, error: fallback.stderr.trim() || "git reset failed" }
 }
 
-module.exports = { git, repoInfo, status, diff, stage, unstage }
+module.exports = { git, repoInfo, status, subrepos, diff, stage, unstage }

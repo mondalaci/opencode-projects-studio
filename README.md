@@ -52,7 +52,9 @@ reorganises it around projects instead of conversations:
   or deletes it for good, also behind a confirmation.
 - **Diff panel** — a permanent right-hand panel listing the uncommitted changes of
   the active project's repository as a flat list of file paths, with the count
-  beside the title and the staged ones under their own heading. It re-scans the
+  beside the title and the staged ones under their own heading. A project folder
+  that is not itself a repository but holds checkouts is listed per repository
+  instead, each repository's files under its name. It re-scans the
   working tree on a timer, so there is nothing to refresh by hand; the file names
   keep their two-tone scheme (a dimmer directory leading to a bright file name)
   and the status lives in the letter beside them. Its left edge is the divider
@@ -330,7 +332,8 @@ electron/
   main.cjs           Main process: window, IPC registration, capture helper,
                      native folder picker
   preload.cjs        contextBridge surface exposed as window.opencodeDesktop
-  git.cjs            Git plumbing: repo detection, status, diff, stage/unstage
+  git.cjs            Git plumbing: repo detection, status, sub-repositories,
+                     diff, stage/unstage
   files.cjs          Workspace file listing for quick open, and reading the file a
                      reply links to (which may sit outside the project)
   opencode-db.cjs    Project deletion, straight in opencode's own SQLite database
@@ -440,6 +443,7 @@ detection. The main process exposes four operations over IPC:
 | --- | --- |
 | Repository info | `rev-parse --is-inside-work-tree / --show-toplevel / --abbrev-ref HEAD` |
 | Status | `git status --porcelain=v1 -z --untracked-files=all` |
+| Sub-repositories | a `.git` probe of each immediate child directory, then the status of every one that has it |
 | Diff | `git diff [--cached] --no-color -U3`, or `git diff --no-index /dev/null <file>` for untracked files |
 | Stage / unstage | `git add -A -- <path>` / `git restore --staged -- <path>` |
 
@@ -448,8 +452,15 @@ tree every 2.5 s while the window is visible (and immediately when the project
 changes). Paths are validated against the repository root before any command
 runs, and patches are capped at 2 MB.
 
-Without git, or in a project that is not a repository, the panel degrades to an
-explanatory notice instead of failing.
+A project folder that is not itself a repository often holds several checkouts —
+`~/projects/uhk` with `firmware/`, `agent/` and `posts/`. The panel reports on
+those instead of saying there is nothing to show: each immediate child directory
+carrying a `.git` is a repository, and its uncommitted files are listed under its
+name, with the branch and its own stage/unstage buttons. A diff opened from one
+of those groups reads from that repository, and the diff header names it. The
+scan costs one `git status` per repository, and clean repositories get no section
+at all. Without git, or in a folder that is neither a repository nor a home for
+repositories, the panel degrades to an explanatory notice instead of failing.
 
 ## The window
 

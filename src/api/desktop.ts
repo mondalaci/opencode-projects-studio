@@ -48,6 +48,26 @@ export interface GitStatusResult extends GitRepoInfo {
   error?: string
 }
 
+/** One repository directly under a project folder that is not a repository. */
+export interface GitSubrepoInfo {
+  /** Absolute path of the repository root, and what its diffs are read from. */
+  dir: string
+  name: string
+  root?: string
+  branch?: string | null
+  head?: string | null
+  files: GitFileEntry[]
+  error?: string
+}
+
+/** The grouped answer for a project folder that is not itself a repository. */
+export interface GitSubreposResult {
+  /** True when the folder is inside a repository after all, in which case `repos` is empty. */
+  isRepo: boolean
+  reason?: GitRepoInfo["reason"]
+  repos: GitSubrepoInfo[]
+}
+
 export interface GitDiffRequest {
   dir: string
   path: string
@@ -349,6 +369,8 @@ export interface DesktopBridge {
   git: {
     repo(directory: string): Promise<GitRepoInfo>
     status(directory: string): Promise<GitStatusResult>
+    /** The repositories directly under a folder that is not itself a repository. */
+    subrepos(directory: string): Promise<GitSubreposResult>
     diff(request: GitDiffRequest): Promise<GitDiffResult>
     stage(request: { dir: string; path: string }): Promise<GitOpResult>
     unstage(request: { dir: string; path: string }): Promise<GitOpResult>

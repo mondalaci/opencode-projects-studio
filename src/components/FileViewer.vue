@@ -65,8 +65,8 @@ const changed = computed<GitRow | null>(() => {
   const path = view.value?.path
   if (!path) return null
   return (
-    git.changeRows.value.find((row) => row.path === path) ??
-    git.stagedRows.value.find((row) => row.path === path) ??
+    git.changeRows.value.find((row) => git.projectPath(row) === path) ??
+    git.stagedRows.value.find((row) => git.projectPath(row) === path) ??
     null
   )
 })

@@ -292,6 +292,9 @@ function setupMenu() {
 function registerIpc() {
   ipcMain.handle("git:repo", (_event, dir) => git.repoInfo(dir))
   ipcMain.handle("git:status", (_event, dir) => git.status(dir))
+  // A project folder that is not itself a repository, grouped by the
+  // repositories directly under it.
+  ipcMain.handle("git:subrepos", (_event, dir) => git.subrepos(dir))
   ipcMain.handle("git:diff", (_event, payload) => git.diff(payload?.dir, payload ?? {}))
   ipcMain.handle("git:stage", (_event, payload) => git.stage(payload?.dir, payload?.path))
   ipcMain.handle("git:unstage", (_event, payload) => git.unstage(payload?.dir, payload?.path))

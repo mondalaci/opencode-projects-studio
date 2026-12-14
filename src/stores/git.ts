@@ -1,5 +1,5 @@
 import { computed, ref } from "vue"
-import type { GitDiffRequest, GitFileEntry, GitRepoInfo, GitScope, GitUnpushed } from "@/api/desktop"
+import type { GitDiffRequest, GitFileEntry, GitRepoInfo, GitScope, GitSubrepoInfo, GitUnpushed } from "@/api/desktop"
 import { desktopBridge } from "@/api/desktop"
 import { parseDiff, type ParsedDiff } from "@/utils/diff"
 
@@ -10,12 +10,28 @@ export type GitGroup = "staged" | "changes"
 
 /** A file as it appears in one of the two panel groups. */
 export interface GitRow {
+  /** Repository the row belongs to; its diff is read from here. */
+  dir: string
   path: string
   origPath?: string
   group: GitGroup
   /** Single-letter status shown in the row: M, A, D, R, U, … */
   status: string
   scope: GitScope
+}
+
+/** One repository under a project folder that is not itself a repository. */
+export interface GitRepoGroup {
+  dir: string
+  name: string
+  branch: string | null
+  head: string | null
+  staged: GitRow[]
+  changes: GitRow[]
+  /** Staged and changed rows together, in path order — what the panel lists. */
+  rows: GitRow[]
+  total: number
+  error?: string
 }
 
 export interface OpenDiff {
@@ -38,6 +54,8 @@ const EMPTY_DIFF: ParsedDiff = { meta: [], hunks: [], additions: 0, deletions: 0
 const directory = ref<string | null>(null)
 const repo = ref<GitRepoInfo>({ isRepo: false })
 const files = ref<GitFileEntry[]>([])
+/** The repositories under a project folder that is not itself a repository. */
+const subrepos = ref<GitSubrepoInfo[]>([])
 /** Committed but not yet pushed, which the file list cannot show. */
 const unpushed = ref<GitUnpushed>({ count: 0, upstream: null })
 const loading = ref(false)
@@ -53,13 +71,14 @@ let pollTimer: ReturnType<typeof setInterval> | null = null
 let statusSeq = 0
 let diffSeq = 0
 
-function rowFor(entry: GitFileEntry, group: GitGroup): GitRow | null {
+function rowFor(entry: GitFileEntry, group: GitGroup, dir: string): GitRow | null {
   if (group === "staged") {
     if (!entry.staged) return null
-    return { path: entry.path, origPath: entry.origPath, group, status: entry.index, scope: "staged" }
+    return { dir, path: entry.path, origPath: entry.origPath, group, status: entry.index, scope: "staged" }
   }
   if (!entry.unstaged) return null
   return {
+    dir,
     path: entry.path,
     origPath: entry.origPath,
     group,
@@ -70,28 +89,91 @@ function rowFor(entry: GitFileEntry, group: GitGroup): GitRow | null {
 
 const byPath = (a: GitRow, b: GitRow) => a.path.localeCompare(b.path)
 
-/** Files staged for the next commit. */
-const stagedRows = computed<GitRow[]>(() =>
-  files.value
-    .filter((entry) => entry.staged)
-    .map((entry) => rowFor(entry, "staged"))
+/** The rows of one group in one repository, sorted by path. */
+function rowsFrom(entries: GitFileEntry[], group: GitGroup, dir: string): GitRow[] {
+  return entries
+    .map((entry) => rowFor(entry, group, dir))
     .filter((row): row is GitRow => row !== null)
-    .sort(byPath),
+    .sort(byPath)
+}
+
+/** The repository whose status `files` holds, when the project folder is one. */
+const singleDir = computed(() => repo.value.root ?? directory.value ?? "")
+
+/**
+ * The sub-repositories, each with its rows split into the two groups.
+ *
+ * Only repositories with something to report are kept: a project folder can
+ * hold a dozen checkouts, and a group header for every clean one would bury the
+ * work that needs attention.
+ */
+const repoGroups = computed<GitRepoGroup[]>(() =>
+  subrepos.value
+    .map((subrepo) => {
+      const staged = rowsFrom(
+        subrepo.files.filter((entry) => entry.staged),
+        "staged",
+        subrepo.dir,
+      )
+      const changes = rowsFrom(
+        subrepo.files.filter((entry) => entry.unstaged),
+        "changes",
+        subrepo.dir,
+      )
+      return {
+        dir: subrepo.dir,
+        name: subrepo.name,
+        branch: subrepo.branch ?? null,
+        head: subrepo.head ?? null,
+        staged,
+        changes,
+        // The two groups are shown as one list, so the order is by path: a
+        // staging that silently moved a file to the top would read as a change
+        // in the file list itself.
+        rows: [...staged, ...changes].sort(byPath),
+        total: staged.length + changes.length,
+        error: subrepo.error,
+      }
+    })
+    .filter((group) => group.total > 0 || group.error)
+    .sort((a, b) => a.name.localeCompare(b.name)),
+)
+
+/** Files staged for the next commit, in the repository or across the sub-repositories. */
+const stagedRows = computed<GitRow[]>(() =>
+  repo.value.isRepo
+    ? rowsFrom(
+        files.value.filter((entry) => entry.staged),
+        "staged",
+        singleDir.value,
+      )
+    : repoGroups.value.flatMap((group) => group.staged),
 )
 
 /** Files with worktree changes, including untracked files. */
 const changeRows = computed<GitRow[]>(() =>
-  files.value
-    .filter((entry) => entry.unstaged)
-    .map((entry) => rowFor(entry, "changes"))
-    .filter((row): row is GitRow => row !== null)
-    .sort(byPath),
+  repo.value.isRepo
+    ? rowsFrom(
+        files.value.filter((entry) => entry.unstaged),
+        "changes",
+        singleDir.value,
+      )
+    : repoGroups.value.flatMap((group) => group.changes),
 )
 
 const total = computed(() => stagedRows.value.length + changeRows.value.length)
 
 /** True while the app has a usable git bridge and a repository to report on. */
 const active = computed(() => available.value && repo.value.isRepo)
+
+/** How many repositories sit directly under the project folder. */
+const subrepoCount = computed(() => subrepos.value.length)
+
+/**
+ * True when the panel is showing a project folder that is not a repository but
+ * holds repositories of its own, grouped per repository.
+ */
+const multi = computed(() => available.value && !repo.value.isRepo && subrepoCount.value > 0)
 
 export function useGit() {
   /**
@@ -129,6 +211,20 @@ export function useGit() {
       files.value = Array.isArray(result.files) ? result.files : []
       unpushed.value = result.unpushed ?? { count: 0, upstream: null }
       error.value = result.error ?? null
+
+      // A project folder that is not a repository is often a home for several
+      // checkouts; report each of those instead of an empty panel.
+      if (!repo.value.isRepo && git.subrepos) {
+        try {
+          const grouped = await git.subrepos(target)
+          if (seq !== statusSeq) return
+          subrepos.value = Array.isArray(grouped?.repos) ? grouped.repos : []
+        } catch {
+          if (seq === statusSeq) subrepos.value = []
+        }
+      } else {
+        subrepos.value = []
+      }
       reconcileSelection()
     } catch (err) {
       if (seq === statusSeq) error.value = err instanceof Error ? err.message : String(err)
@@ -143,12 +239,16 @@ export function useGit() {
    * - the file moved group (staged here, changed there): follow it, which is
    *   what an editor does when you stage the file you are looking at;
    * - the change is gone: close the diff rather than show stale text.
+   *
+   * A row is identified by its repository and path, since the same path can be
+   * dirty in two sub-repositories at once.
    */
   function reconcileSelection() {
     const selected = selection.value
     if (!selected) return
-    const staged = stagedRows.value.find((row) => row.path === selected.path)
-    const changed = changeRows.value.find((row) => row.path === selected.path)
+    const find = (rows: GitRow[]) => rows.find((row) => row.dir === selected.dir && row.path === selected.path)
+    const staged = find(stagedRows.value)
+    const changed = find(changeRows.value)
     const same = selected.group === "staged" ? staged : changed
     if (same) {
       void loadDiff(selected, { silent: true })
@@ -168,6 +268,7 @@ export function useGit() {
     closeDiff()
     selection.value = null
     files.value = []
+    subrepos.value = []
     repo.value = { isRepo: false }
     unpushed.value = { count: 0, upstream: null }
     directory.value = dir
@@ -175,11 +276,10 @@ export function useGit() {
   }
 
   async function loadDiff(row: GitRow, opts: { silent?: boolean } = {}) {
-    const target = directory.value
     const git = bridge?.git
-    if (!target || !git) return
+    if (!row.dir || !git) return
 
-    const request: GitDiffRequest = { dir: target, path: row.path, scope: row.scope }
+    const request: GitDiffRequest = { dir: row.dir, path: row.path, scope: row.scope }
     const seq = ++diffSeq
     // A silent re-read (the periodic refresh of an already-open diff) must not
     // flip the view into its loading state, or the diff would blank out on every
@@ -230,7 +330,8 @@ export function useGit() {
 
   /** Open the diff for a row, reusing the view when the same row is clicked. */
   async function open(row: GitRow) {
-    const same = selection.value?.path === row.path && selection.value?.scope === row.scope
+    const same =
+      selection.value?.dir === row.dir && selection.value?.path === row.path && selection.value?.scope === row.scope
     selection.value = row
     if (same && openDiff.value && !openDiff.value.loading) return
     await loadDiff(row)
@@ -249,19 +350,17 @@ export function useGit() {
   }
 
   async function stage(row: GitRow) {
-    const target = directory.value
-    if (!target || !bridge?.git) return
-    const result = await bridge.git.stage({ dir: target, path: row.path })
+    if (!row.dir || !bridge?.git) return
+    const result = await bridge.git.stage({ dir: row.dir, path: row.path })
     if (!result.ok) error.value = result.error ?? "git add failed"
-    await refresh(target)
+    await refresh(directory.value)
   }
 
   async function unstage(row: GitRow) {
-    const target = directory.value
-    if (!target || !bridge?.git) return
-    const result = await bridge.git.unstage({ dir: target, path: row.path })
+    if (!row.dir || !bridge?.git) return
+    const result = await bridge.git.unstage({ dir: row.dir, path: row.path })
     if (!result.ok) error.value = result.error ?? "git reset failed"
-    await refresh(target)
+    await refresh(directory.value)
   }
 
   function startPolling(dir: string) {
@@ -284,9 +383,24 @@ export function useGit() {
     directory.value = null
     repo.value = { isRepo: false }
     files.value = []
+    subrepos.value = []
     unpushed.value = { count: 0, upstream: null }
     error.value = null
     closeDiff()
+  }
+
+  /**
+   * A row's path relative to the project folder — how the rest of the app names
+   * files. A repository may sit below the project folder, where the
+   * repository-relative path alone would not find the file.
+   */
+  function projectPath(row: GitRow): string {
+    const base = directory.value?.replace(/\\/g, "/")
+    const dir = row.dir.replace(/\\/g, "/")
+    if (!base) return row.path
+    const prefix = base.endsWith("/") ? base : `${base}/`
+    if (!dir.startsWith(prefix)) return row.path
+    return `${dir.slice(prefix.length)}/${row.path}`
   }
 
   return {
@@ -295,6 +409,10 @@ export function useGit() {
     directory,
     repo,
     files,
+    subrepos,
+    repoGroups,
+    multi,
+    subrepoCount,
     unpushed,
     stagedRows,
     changeRows,
@@ -310,6 +428,7 @@ export function useGit() {
     reloadDiff,
     stage,
     unstage,
+    projectPath,
     startPolling,
     stopPolling,
     reset,

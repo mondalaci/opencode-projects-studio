@@ -23,6 +23,17 @@ const path = computed(() => diff.value?.request.path ?? "")
 const base = computed(() => splitPath(path.value).base)
 const dir = computed(() => splitPath(path.value).dir)
 
+/**
+ * The repository the diff belongs to, when the panel is grouping several: the
+ * path alone would be ambiguous, since two sub-repositories can hold the same
+ * file name.
+ */
+const repoName = computed(() => {
+  if (!git.multi.value) return ""
+  const full = diff.value?.request.dir ?? ""
+  return full.split(/[\\/]/).filter(Boolean).pop() ?? ""
+})
+
 const scopeLabel = computed(() => {
   switch (diff.value?.request.scope) {
     case "staged":
@@ -165,7 +176,7 @@ function onKeydown(event: KeyboardEvent) {
 // Reset the scroll only when a different file is shown; the periodic re-read of
 // the open diff (which is what keeps it live) must not move the viewport.
 watch(
-  () => `${openDiff.value?.request.path ?? ""}\u0000${openDiff.value?.request.scope ?? ""}`,
+  () => `${openDiff.value?.request.dir ?? ""}\u0000${openDiff.value?.request.path ?? ""}\u0000${openDiff.value?.request.scope ?? ""}`,
   () => {
     bodyEl.value?.scrollTo({ top: 0 })
   },
@@ -179,6 +190,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
   <div v-if="diff" class="diff-view editor-code">
     <EditorHeader :path="path" @close="close">
       <template #path-extra>
+        <span v-if="repoName" class="repo-chip" :title="diff.request.dir">{{ repoName }}</span>
         <span class="scope" :class="diff.request.scope">{{ scopeLabel }}</span>
         <span v-if="!showsWholeFile" class="elided" title="The file was too large to show in full">hunks only</span>
       </template>
@@ -295,6 +307,16 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
 .scope.staged {
   color: var(--git-added);
   border-color: color-mix(in srgb, var(--git-added) 45%, transparent);
+}
+/* Which repository the diff came from, when the panel groups several. */
+.repo-chip {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--text-faint);
 }
 .elided {
   flex: none;

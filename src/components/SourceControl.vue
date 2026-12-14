@@ -13,7 +13,20 @@ import { splitPath } from "@/utils/diff"
 
 const app = useApp()
 const git = useGit()
-const { repo, stagedRows, changeRows, total, loading, error, selection, available, unpushed } = git
+const {
+  repo,
+  stagedRows,
+  changeRows,
+  total,
+  loading,
+  error,
+  selection,
+  available,
+  unpushed,
+  multi,
+  repoGroups,
+  subrepoCount,
+} = git
 const { locationInfo } = useServer()
 
 /** Incremental filter over the changed files (Ctrl+P). */
@@ -37,8 +50,78 @@ function matching(rows: GitRow[]): GitRow[] {
 const stagedFiltered = computed(() => matching(stagedRows.value))
 const changeFiltered = computed(() => matching(changeRows.value))
 
+/**
+ * The sub-repositories as the panel draws them: the filter applied inside each
+ * one, and a repository left without a match dropped.
+ */
+const groupViews = computed(() =>
+  repoGroups.value
+    .map((group) => ({
+      ...group,
+      rows: matching(group.rows),
+    }))
+    .filter((group) => group.rows.length || group.error),
+)
+
+/** One part of a section: the staged files, or the changed ones. */
+interface PanelPart {
+  /** "Staged Changes" for the single-repository layout, null for a plain list. */
+  label: string | null
+  rows: GitRow[]
+  /** Whether the list needs its own top spacing because no header precedes it. */
+  padTop: boolean
+}
+
+/** What the body draws: one section per repository, each with its parts. */
+interface PanelSection {
+  dir: string
+  /** The repository name, shown when several repositories are grouped. */
+  name: string | null
+  branch: string | null
+  error?: string
+  parts: PanelPart[]
+  total: number
+}
+
+/**
+ * The panel's body, in render order.
+ *
+ * A project folder that is a repository gets the two familiar groups; one that
+ * is not gets a section per sub-repository, with its staged and changed files in
+ * a single list (the status letter and the stage/unstage button already say
+ * which is which).
+ */
+const sections = computed<PanelSection[]>(() => {
+  if (multi.value) {
+    return groupViews.value.map((group) => ({
+      dir: group.dir,
+      name: group.name,
+      branch: group.branch,
+      error: group.error,
+      parts: [{ label: null, rows: group.rows, padTop: false }],
+      total: group.rows.length,
+    }))
+  }
+  return [
+    {
+      dir: repo.value.root ?? "",
+      name: null,
+      branch: null,
+      parts: [
+        { label: "Staged Changes", rows: stagedFiltered.value, padTop: false },
+        { label: null, rows: changeFiltered.value, padTop: !stagedFiltered.value.length },
+      ],
+      total: stagedFiltered.value.length + changeFiltered.value.length,
+    },
+  ]
+})
+
 /** The flat list, in render order: what the filter cursor walks. */
-const fileOrder = computed<GitRow[]>(() => [...stagedFiltered.value, ...changeFiltered.value])
+const fileOrder = computed<GitRow[]>(() =>
+  multi.value
+    ? groupViews.value.flatMap((group) => group.rows)
+    : [...stagedFiltered.value, ...changeFiltered.value],
+)
 
 // A new query puts the cursor back on the best match.
 watch(query, () => {
@@ -96,7 +179,9 @@ watch(
 /** Whether a file row is the one the filter cursor points at. */
 function isCursor(row: GitRow) {
   const target = fileOrder.value[cursor.value]
-  return Boolean(filterOpen.value && target && target.path === row.path && target.scope === row.scope)
+  return Boolean(
+    filterOpen.value && target && target.dir === row.dir && target.path === row.path && target.scope === row.scope,
+  )
 }
 
 /** Where diffs are read from: the repository root, or the project folder. */
@@ -115,6 +200,13 @@ const emptyMessage = computed(() => {
   if (repo.value.reason === "git-not-installed") return "The git executable was not found on this system."
   if (repo.value.root && repo.value.reason === "not-a-repository") return "This project is not inside a git repository."
   return "Not inside a git repository."
+})
+
+/** What the body says when there is nothing to list. */
+const emptyBody = computed(() => {
+  if (!multi.value) return "No uncommitted changes."
+  const count = subrepoCount.value
+  return `No uncommitted changes in the ${count} ${count === 1 ? "repository" : "repositories"} under this folder.`
 })
 
 const statusTitle: Record<string, string> = {
@@ -137,7 +229,7 @@ function statusClass(status: string) {
 }
 
 function isSelected(row: GitRow) {
-  return selection.value?.path === row.path && selection.value?.scope === row.scope
+  return selection.value?.dir === row.dir && selection.value?.path === row.path && selection.value?.scope === row.scope
 }
 
 function toggle(row: GitRow) {
@@ -146,9 +238,8 @@ function toggle(row: GitRow) {
 }
 
 function reveal(row: GitRow) {
-  const root = repo.value.root
-  if (!root) return
-  void window.opencodeDesktop?.shell.reveal(`${root}/${row.path}`)
+  if (!row.dir) return
+  void window.opencodeDesktop?.shell.reveal(`${row.dir}/${row.path}`)
 }
 
 /** Split a path for display: the directory dims and gives way to the file name. */
@@ -162,11 +253,14 @@ function parts(path: string) {
     <header class="scm-head drag-region">
       <span class="scm-title">Diff<ShortcutBadge placement="below" modifier="ctrl" key-label="P" /></span>
       <span
-        v-if="repo.isRepo"
+        v-if="repo.isRepo || multi"
         class="count-pill"
         :title="`${total} uncommitted ${total === 1 ? 'change' : 'changes'}`"
       >{{ total }}</span>
       <span v-if="repo.isRepo && repo.branch" class="branch" :title="rootLabel ?? ''">{{ repo.branch }}</span>
+      <span v-else-if="multi" class="branch" :title="locationInfo?.directory ?? ''">
+        {{ repoGroups.length }} of {{ subrepoCount }} {{ subrepoCount === 1 ? "repo" : "repos" }}
+      </span>
       <!-- Committed but unpushed: invisible to the file list, so it gets its own
            badge — otherwise a clean tree looks identical to a fully pushed one. -->
       <span v-if="repo.isRepo && unpushed.count" class="unpushed-pill" :title="unpushedTitle">
@@ -180,9 +274,9 @@ function parts(path: string) {
 
     <Transition name="filter-bar">
       <FilterBar
-        v-if="filterOpen && (stagedRows.length || changeRows.length)"
+        v-if="filterOpen && total"
         placeholder="Filter changed files…"
-        :shown="stagedFiltered.length + changeFiltered.length"
+        :shown="fileOrder.length"
         :total="total"
         @update:query="query = $event"
         @move="moveCursor"
@@ -191,7 +285,9 @@ function parts(path: string) {
       />
     </Transition>
 
-    <div v-if="!available || !repo.isRepo" class="notice">
+    <!-- The first scan of a folder can take a moment; an empty panel is better
+         than a notice that may be about to turn into a list. -->
+    <div v-if="!available || (!repo.isRepo && !multi && !loading)" class="notice">
       <p>{{ emptyMessage }}</p>
       <p v-if="available && !repo.isRepo && locationInfo" class="notice-path">{{ locationInfo.directory }}</p>
     </div>
@@ -199,60 +295,59 @@ function parts(path: string) {
     <div v-else class="body">
       <p v-if="error" class="error">{{ error }}</p>
 
-      <section v-if="stagedFiltered.length" class="group">
-        <div class="group-head">
-          <span class="group-name">Staged Changes</span>
-          <span class="group-count">{{ stagedFiltered.length }}</span>
+      <section v-for="section in sections" :key="section.dir || 'repo'" class="group">
+        <!-- Several repositories: each section is one of them. -->
+        <div v-if="section.name" class="group-head repo-head">
+          <span class="repo-name" :title="section.dir">{{ section.name }}</span>
+          <span v-if="section.branch" class="repo-branch" :title="section.branch">{{ section.branch }}</span>
+          <span class="group-count">{{ section.total }}</span>
         </div>
-        <ul class="files">
-          <li v-for="row in stagedFiltered" :key="`s:${row.path}`" class="file-row">
-            <button
-              class="file"
-              :class="{ active: isSelected(row), cursor: isCursor(row) }"
-              :title="`${statusTitle[row.status] ?? row.status}: ${row.path}`"
-              @click="git.open(row)"
-              @dblclick="reveal(row)"
-            >
-              <span class="status" :class="statusClass(row.status)">{{ row.status }}</span>
-              <span class="file-path">
-                <span v-if="parts(row.path).dir" class="file-dir">{{ parts(row.path).dir }}/</span>
-                <span class="file-name">{{ parts(row.path).base }}</span>
-              </span>
-            </button>
-            <button class="row-action" title="Unstage change" @click.stop="toggle(row)"><Minus :size="13" /></button>
-          </li>
-        </ul>
+        <p v-if="section.error" class="error group-error">{{ section.error }}</p>
+
+        <template v-for="(part, index) in section.parts" :key="index">
+          <div v-if="part.label && part.rows.length" class="group-head">
+            <span class="group-name">{{ part.label }}</span>
+            <span class="group-count">{{ part.rows.length }}</span>
+          </div>
+          <ul v-if="part.rows.length" class="files" :class="{ 'files-first': part.padTop }">
+            <li v-for="row in part.rows" :key="`${row.dir}:${row.group}:${row.path}`" class="file-row">
+              <button
+                class="file"
+                :class="{ active: isSelected(row), cursor: isCursor(row) }"
+                :title="`${statusTitle[row.status] ?? row.status}: ${row.path}`"
+                @click="git.open(row)"
+                @dblclick="reveal(row)"
+              >
+                <span class="status" :class="statusClass(row.status)">{{ row.status }}</span>
+                <span class="file-path">
+                  <span v-if="parts(row.path).dir" class="file-dir">{{ parts(row.path).dir }}/</span>
+                  <span class="file-name">{{ parts(row.path).base }}</span>
+                </span>
+              </button>
+              <button
+                v-if="row.group === 'staged'"
+                class="row-action"
+                title="Unstage change"
+                @click.stop="toggle(row)"
+              ><Minus :size="13" /></button>
+              <button v-else class="row-action" title="Stage change" @click.stop="toggle(row)"><Plus :size="13" /></button>
+            </li>
+          </ul>
+        </template>
       </section>
 
-      <section v-if="changeFiltered.length" class="group">
-        <ul class="files" :class="{ 'files-first': !stagedFiltered.length }">
-          <li v-for="row in changeFiltered" :key="`c:${row.path}`" class="file-row">
-            <button
-              class="file"
-              :class="{ active: isSelected(row), cursor: isCursor(row) }"
-              :title="`${statusTitle[row.status] ?? row.status}: ${row.path}`"
-              @click="git.open(row)"
-              @dblclick="reveal(row)"
-            >
-              <span class="status" :class="statusClass(row.status)">{{ row.status }}</span>
-              <span class="file-path">
-                <span v-if="parts(row.path).dir" class="file-dir">{{ parts(row.path).dir }}/</span>
-                <span class="file-name">{{ parts(row.path).base }}</span>
-              </span>
-            </button>
-            <button class="row-action" title="Stage change" @click.stop="toggle(row)"><Plus :size="13" /></button>
-          </li>
-        </ul>
-      </section>
-
-      <p v-if="!total && !loading" class="empty">No uncommitted changes.</p>
-      <p v-else-if="filterOpen && !fileOrder.length" class="empty">Nothing matches “{{ query }}”.</p>
+      <p v-if="filterOpen && !fileOrder.length" class="empty">Nothing matches “{{ query }}”.</p>
+      <p v-else-if="!total && !loading" class="empty">{{ emptyBody }}</p>
     </div>
 
     <footer class="scm-foot">
       <span v-if="repo.isRepo">
         {{ total }} {{ total === 1 ? "change" : "changes" }}
         <span v-if="repo.head" class="head">· {{ repo.head }}</span>
+      </span>
+      <span v-else-if="multi">
+        {{ total }} {{ total === 1 ? "change" : "changes" }} in {{ repoGroups.length }} of
+        {{ subrepoCount }} {{ subrepoCount === 1 ? "repository" : "repositories" }}
       </span>
       <button class="editor-icon" title="Disconnect" aria-label="Disconnect" @click="app.disconnect()">
         <LogOut :size="14" />
@@ -382,6 +477,10 @@ function parts(path: string) {
 }
 .group + .group {
   margin-top: 4px;
+  /* Each section is a different repository when the panel groups them, so a
+     divider keeps one repo's files from reading as the next repo's heading. */
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
 }
 .group-head {
   display: flex;
@@ -392,6 +491,38 @@ function parts(path: string) {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+/* A sub-repository's heading: the repository name leads, so it is set like a
+   file name rather than like the "Staged Changes" label it replaces. */
+.repo-head {
+  gap: 6px;
+}
+.repo-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--path-name);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.repo-branch {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.group-error {
+  margin: 2px 12px 6px;
 }
 .group-name {
   flex: 1;

@@ -13,6 +13,8 @@ const git = {
   repo: (directory) => ipcRenderer.invoke("git:repo", directory),
   /** Uncommitted changes in the repository that contains `directory`. */
   status: (directory) => ipcRenderer.invoke("git:status", directory),
+  /** The repositories directly under `directory`, when it is not a repository. */
+  subrepos: (directory) => ipcRenderer.invoke("git:subrepos", directory),
   /** Unified patch for one file: `{ dir, path, scope }` where scope is
    *  "staged", "worktree" or "untracked". */
   diff: (request) => ipcRenderer.invoke("git:diff", request),
