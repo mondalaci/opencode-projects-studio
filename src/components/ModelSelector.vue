@@ -19,7 +19,7 @@ import {
   ScrollAreaThumb,
   ScrollAreaViewport,
 } from "reka-ui"
-import { Brain, Check, ChevronDown, Pin, Search, Star } from "lucide-vue-next"
+import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, Pin, Search, Star } from "lucide-vue-next"
 import type { ModelCost, ModelCostTier, ModelInfo } from "@/api/types"
 import { useApp } from "@/stores/app"
 import { useDefaultModel } from "@/stores/defaultModel"
@@ -48,6 +48,33 @@ const open = ref(false)
 const query = ref("")
 const showAll = ref(false)
 const inputRef = ref<unknown>(null)
+
+/**
+ * How the rows inside every group are ordered: by name (the catalogue's own
+ * order), or by price in either direction. A click on the head's Price button
+ * walks the three, and the choice stays put across openings: a reader comparing
+ * prices should not have to ask for the order again. Only the rows reorder —
+ * the menu stays grouped by provider, so the sort is what the cheapest model of
+ * each provider is, not a flat league table.
+ */
+type SortOrder = "name" | "price-asc" | "price-desc"
+const SORT_CYCLE: SortOrder[] = ["name", "price-asc", "price-desc"]
+const sortOrder = ref<SortOrder>("name")
+
+function cycleSort() {
+  sortOrder.value = SORT_CYCLE[(SORT_CYCLE.indexOf(sortOrder.value) + 1) % SORT_CYCLE.length]
+}
+
+const sortTitle = computed(() => {
+  switch (sortOrder.value) {
+    case "price-asc":
+      return "Sorted by price, cheapest first — click for dearest first"
+    case "price-desc":
+      return "Sorted by price, dearest first — click for name order"
+    default:
+      return "Sort by price, cheapest first"
+  }
+})
 
 const selectedKey = computed<string>({
   get: () => (selectedModel.value ? modelKey(selectedModel.value.providerID, selectedModel.value.id) : ""),
@@ -163,7 +190,7 @@ const filteredGroups = computed(() => {
     .filter((group) => (q || providerFilter ? true : showAll.value || group.connected))
     .map((group) => ({
       ...group,
-      models: group.models.filter((model) => matchesSearch(model, group.providerName)),
+      models: sortModels(group.models.filter((model) => matchesSearch(model, group.providerName))),
     }))
     .filter((group) => group.models.length > 0)
 
@@ -182,7 +209,7 @@ const filteredGroups = computed(() => {
 
   const starred = new Set(featuredModels.map((model) => modelKey(model.providerID, model.id)))
   return [
-    { providerID: STARRED_GROUP, providerName: "Starred", connected: true, models: featuredModels },
+    { providerID: STARRED_GROUP, providerName: "Starred", connected: true, models: sortModels(featuredModels) },
     ...groups.map((group) => ({
       ...group,
       models: group.models.filter((model) => !starred.has(modelKey(model.providerID, model.id))),
@@ -370,6 +397,37 @@ function costTitle(model: ModelInfo) {
 }
 
 /**
+ * The price a model orders by: the dearer of its two rates, the same value its
+ * colour is drawn from, since a model cheap to read and dear to write is not
+ * the cheap one. Free is zero; a router carries no price of its own and sorts
+ * last in either direction, because "unknown" is not "cheapest".
+ */
+function sortPrice(model: ModelInfo): number | null {
+  if (isFree(model)) return 0
+  if (isUnpriced(model)) return null
+  const cost = baseCost(model)
+  if (!cost) return null
+  return Math.max(cost.input || 0, cost.output || 0)
+}
+
+/** A group's rows in the order the Price button asks for; name order is the catalogue's own. */
+function sortModels(list: ModelInfo[]): ModelInfo[] {
+  if (sortOrder.value === "name") return list
+  const direction = sortOrder.value === "price-asc" ? 1 : -1
+  return [...list].sort((a, b) => {
+    const pa = sortPrice(a)
+    const pb = sortPrice(b)
+    if (pa === null || pb === null) {
+      if (pa !== pb) return pa === null ? 1 : -1
+    } else if (pa !== pb) {
+      return (pa - pb) * direction
+    }
+    // Equal prices (or two unpriced routers) fall back to the name order.
+    return (a.name ?? a.id).localeCompare(b.name ?? b.id)
+  })
+}
+
+/**
  * Colour the price by value on a log scale so cheaper models trend green and
  * expensive ones trend red. Uses the higher of input/output cost.
  */
@@ -424,6 +482,18 @@ function costColor(model: ModelInfo): string | undefined {
         <div class="opencode-model-head">
           <Search :size="13" />
           <span>Type to search all providers</span>
+          <button
+            type="button"
+            class="opencode-model-sort"
+            :class="{ 'is-active': sortOrder !== 'name' }"
+            :title="sortTitle"
+            :aria-label="sortTitle"
+            @click="cycleSort"
+          >
+            <span>Price</span>
+            <ArrowUp v-if="sortOrder === 'price-asc'" :size="11" />
+            <ArrowDown v-else-if="sortOrder === 'price-desc'" :size="11" />
+          </button>
           <label class="opencode-model-show-all">
             <input v-model="showAll" type="checkbox" />
             All
@@ -608,6 +678,27 @@ function costColor(model: ModelInfo): string | undefined {
 }
 .opencode-model-head > span {
   flex: 1;
+}
+.opencode-model-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.opencode-model-sort:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+.opencode-model-sort.is-active {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .opencode-model-show-all {
   display: flex;
