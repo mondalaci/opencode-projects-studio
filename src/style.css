@@ -495,6 +495,62 @@ a {
 }
 
 /*
+ * A picture the thread could not draw, said plainly.
+ *
+ * A reply names its screenshots by path, and a path can be wrong — a file the
+ * turn never wrote, a name spelled differently, a scratch render cleaned up
+ * since. The browser's answer to that was its own broken-image glyph beside the
+ * alt text, which reads as a studio bug rather than as a file that is not there,
+ * and hides the one fact worth having: which path was tried. This card stands in
+ * the picture's place and says it.
+ */
+.markdown .md-image-missing {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 100%;
+  margin: 2px 0;
+  padding: 7px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  font-size: 0.86em;
+  line-height: 1.35;
+  vertical-align: top;
+}
+.markdown .md-image-missing > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--text-faint);
+}
+.markdown .md-image-missing-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.markdown .md-image-missing-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+.markdown .md-image-missing-name {
+  color: var(--text);
+  font-weight: 600;
+}
+.markdown .md-image-missing-reason {
+  color: var(--text-muted);
+}
+.markdown .md-image-missing-path {
+  font-family: var(--font-mono);
+  font-size: 0.94em;
+  color: var(--text-faint);
+  /* A path has no spaces to break at, so it wraps wherever the column ends. */
+  word-break: break-all;
+}
+
+/*
  * A colour as a reply hands one back: `{chip:#2080FF 180°}`. The fill and the
  * ink both come from the renderer, which picks the ink from the fill's luminance,
  * so the two rules here only shape the chip — a pill on the words' own baseline,

@@ -257,7 +257,7 @@ function trimCodeSelection() {
   selection.addRange(trimmed)
 }
 
-/* ------------------------------ Local images ------------------------------- */
+/* ---------------------------------- Images --------------------------------- */
 
 /**
  * An image a reply names by path, read through the desktop bridge.
@@ -270,10 +270,19 @@ function trimCodeSelection() {
  * a data URL — the same shape an attachment from a tool call arrives in.
  *
  * The HTML is replaced wholesale on every update, so what has been read is kept
- * by path: a screenshot costs one read however often the message re-renders.
+ * by path: a screenshot costs one read however often the message re-renders. A
+ * read that fails is kept too, with the reason the main process gave, because a
+ * picture that cannot be drawn is the one thing a reply may name that the thread
+ * had no words for: the browser drew its own glyph beside the alt text and said
+ * nothing about the path, so a reply that misspells a filename and a studio that
+ * cannot show a picture looked exactly alike.
  */
 const localImages = new Map<string, string>()
+const missingImages = new Map<string, string>()
 const readingImages = new Set<string>()
+
+/** How long a failed read waits before it is tried once more. */
+const IMAGE_RETRY_MS = 1500
 
 /** Percent-decoding that leaves a malformed sequence as it was written. */
 function decodePath(value: string): string {
@@ -305,32 +314,146 @@ function localImagePath(source: string | null): string | null {
   return decodePath(source)
 }
 
-function resolveLocalImages() {
+/** The picture frame, struck through: what is drawn where a picture cannot be. */
+const BROKEN_IMAGE_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="m3 3 18 18"/></svg>'
+
+/**
+ * A picture that cannot be drawn, drawn as what is wrong with it.
+ *
+ * The card stands where the picture would have been — same place, same width —
+ * and says three things: the file's name, the reason the main process gave, and
+ * the path as the reply wrote it. The path is the part that makes it fixable, so
+ * it is spelled out in full rather than shortened to the name a tooltip would
+ * hold: what a wrong path needs is to be read and corrected, and the reader is
+ * usually the one who asked for the picture.
+ *
+ * The image itself stays in the document, hidden, so a read that lands later can
+ * put it back: the card is drawn beside it rather than in its place.
+ */
+function missingImage(image: HTMLImageElement, source: string, reason: string) {
+  const shown = source.split(/[?#]/)[0]
+  const name = shown.slice(shown.lastIndexOf("/") + 1) || image.alt || shown || "image"
+  const previous = image.nextElementSibling
+  if (previous?.classList.contains("md-image-missing")) previous.remove()
+
+  const card = document.createElement("span")
+  card.className = "md-image-missing"
+  // The alt text is the reply's own words for the picture, which is often what
+  // names it better than the filename does — worth having on hover, never worth
+  // a third line on a card that is already saying the file is missing.
+  card.title = image.alt && image.alt !== name ? `${shown}\n${image.alt}` : shown
+  card.innerHTML = BROKEN_IMAGE_ICON
+
+  const text = document.createElement("span")
+  text.className = "md-image-missing-text"
+  const head = document.createElement("span")
+  head.className = "md-image-missing-head"
+  const nameEl = document.createElement("span")
+  nameEl.className = "md-image-missing-name"
+  nameEl.textContent = name
+  const reasonEl = document.createElement("span")
+  reasonEl.className = "md-image-missing-reason"
+  reasonEl.textContent = reason
+  head.append(nameEl, reasonEl)
+  const pathEl = document.createElement("span")
+  pathEl.className = "md-image-missing-path"
+  pathEl.textContent = shown || source
+  text.append(head, pathEl)
+
+  card.append(text)
+  image.hidden = true
+  image.after(card)
+}
+
+/** A picture the browser fetches itself, watched for a failure of its own. */
+function watchLoadFailure(image: HTMLImageElement) {
+  if (image.dataset.imageWatched === "true") return
+  image.dataset.imageWatched = "true"
+  image.addEventListener("error", () => {
+    missingImage(image, image.getAttribute("src") ?? image.alt, "Could not be loaded")
+  })
+}
+
+/**
+ * One read of a local picture, and one retry of it.
+ *
+ * A reply is drawn while it streams, so its text can name a file a moment before
+ * the turn has written it; the retry is what keeps that from leaving a card
+ * behind. The second failure is the answer, and is remembered so that a
+ * re-render — a new message arriving in the same conversation, say — does not
+ * ask the main process for the same absent file again.
+ */
+function readImage(path: string, attempt = 0) {
   const bridge = desktopBridge()
   // A renderer hot-reloaded ahead of the preload it was built against has no
   // `image` yet; a plain browser has no bridge at all.
-  if (!root.value || !bridge?.files?.image) return
+  if (!bridge?.files?.image) return
+  readingImages.add(path)
+  void bridge.files
+    .image(path)
+    .then((result) => {
+      readingImages.delete(path)
+      if (result.ok && result.dataUrl) {
+        localImages.set(path, result.dataUrl)
+        missingImages.delete(path)
+        // The element that asked may already have been replaced by a newer
+        // render, so the whole document is swept again with the path cached.
+        resolveImages()
+        return
+      }
+      missingImages.set(path, result.error ?? "Could not be read")
+      resolveImages()
+      if (attempt > 0) return
+      window.setTimeout(() => {
+        if (!localImages.has(path)) readImage(path, 1)
+      }, IMAGE_RETRY_MS)
+    })
+    .catch(() => readingImages.delete(path))
+}
+
+/**
+ * Draw every picture the thread can, and say what is wrong with the ones it
+ * cannot.
+ *
+ * A local path is never left to the browser: the app's origin holds no such
+ * file, and the static server answers one with the app shell — a broken image
+ * with a 200 behind it, which is a puzzle rather than an error. The source is
+ * taken off the element until the bytes are here, so an image waiting on a read
+ * draws nothing at all instead of a glyph.
+ */
+function resolveImages() {
+  const bridge = desktopBridge()
+  if (!root.value) return
   for (const image of root.value.querySelectorAll<HTMLImageElement>("img")) {
-    const path = localImagePath(image.getAttribute("src"))
-    if (!path) continue
+    // A path, once recognized, stays recognized even after its source is taken
+    // away — and a data URL that arrived from a read is not one.
+    const path = image.dataset.imagePath ?? localImagePath(image.getAttribute("src"))
+    if (!path) {
+      watchLoadFailure(image)
+      continue
+    }
+    image.dataset.imagePath = path
     const cached = localImages.get(path)
     if (cached) {
       if (image.getAttribute("src") !== cached) image.src = cached
+      image.hidden = false
+      const card = image.nextElementSibling
+      if (card?.classList.contains("md-image-missing")) card.remove()
       continue
     }
+    const failed = missingImages.get(path)
+    if (failed) {
+      missingImage(image, path, failed)
+      continue
+    }
+    if (!bridge?.files?.image) {
+      missingImage(image, path, "The desktop app is needed to read this file")
+      continue
+    }
+    if (image.getAttribute("src") !== null) image.removeAttribute("src")
     if (readingImages.has(path)) continue
-    readingImages.add(path)
-    void bridge.files
-      .image(path)
-      .then((result) => {
-        readingImages.delete(path)
-        if (!result.ok || !result.dataUrl) return
-        localImages.set(path, result.dataUrl)
-        // The element that asked may already have been replaced by a newer
-        // render, so the whole document is swept again with the path cached.
-        resolveLocalImages()
-      })
-      .catch(() => readingImages.delete(path))
+    readImage(path)
   }
 }
 
@@ -455,7 +578,7 @@ function renderAll() {
   decorateCode()
   decorateTables()
   decorateLinks()
-  resolveLocalImages()
+  resolveImages()
   void renderMermaid()
   renderPronunciation()
 }
