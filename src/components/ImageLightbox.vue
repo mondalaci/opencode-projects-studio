@@ -11,6 +11,10 @@ import AppTooltip from "./AppTooltip.vue"
  * window" means the largest the screen allows — and dismisses on a click
  * anywhere or Escape, which puts the thread's own size back on screen.
  *
+ * Hovering the picture shows no tooltip: a native title would drop a box over
+ * the very thing being studied, so dismissal is left to the cursor and the
+ * close button.
+ *
  * The fitted view is the default, but a 1:1 toggle shows one image pixel per
  * screen pixel for reading text or judging detail without interpolation. The
  * screen's pixel ratio has to be divided out: an intrinsic size in CSS pixels
@@ -135,7 +139,6 @@ onBeforeUnmount(() => {
     role="dialog"
     aria-modal="true"
     :aria-label="lightboxImage.alt || 'Image'"
-    :title="actualSize ? undefined : 'Click to return to the conversation'"
     @click="onClick"
   >
     <div class="tools">

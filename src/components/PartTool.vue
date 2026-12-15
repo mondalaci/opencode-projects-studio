@@ -144,7 +144,6 @@ const outputHtml = computed(() => (isJson(outputText.value) ? highlightJson(outp
         :key="index"
         :src="image.src"
         :alt="image.label"
-        :title="`${image.label} — click to enlarge`"
         class="zoomable"
         loading="lazy"
         @click="openImage(image.src, image.label)"

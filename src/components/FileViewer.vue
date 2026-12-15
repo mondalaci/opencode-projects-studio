@@ -139,7 +139,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
         :src="view.preview.url"
         :alt="name"
         class="zoomable"
-        title="Click to enlarge"
         @click="enlarge"
       />
       <audio v-else-if="view.preview.kind === 'audio'" :src="view.preview.url" controls autoplay />

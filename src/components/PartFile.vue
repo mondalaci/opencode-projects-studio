@@ -85,7 +85,6 @@ async function copy() {
       :src="resolvedUrl"
       :alt="name"
       class="zoomable"
-      title="Click to enlarge"
       @click="openImage(resolvedUrl, name)"
     />
 
