@@ -311,7 +311,10 @@ export function useApp() {
     if (request.background) return startHandoffInBackground(client, request)
     // A project whose folder is gone is refused — and explained — by the switch.
     if (!(await switchProject(request.directory))) return false
-    const session = await newChat()
+    // The launcher's model tag decides what the conversation starts on; a tag
+    // naming a model this catalogue no longer offers is dropped by the resolve,
+    // and the conversation then starts on the app's default.
+    const session = await newChat(server.resolveModel(request.model) ?? server.defaultModel.value)
     if (!session) {
       showNotice("A new conversation could not be started there, so the handed-off prompt was dropped.")
       return false
@@ -352,10 +355,13 @@ export function useApp() {
     }
     projects.clearMissing(directory)
 
+    // The tagged model wins over the app's default, as it does when the
+    // handoff takes the screen; an unusable tag leaves the default in place.
+    const model = server.resolveModel(request.model) ?? server.defaultModel.value
     let session: SessionInfo | null
     try {
       session = await client.createSession(
-        { agent: server.agent, model: server.defaultModel.value ?? undefined, location: { directory } },
+        { agent: server.agent, model: model ?? undefined, location: { directory } },
         { directory },
       )
     } catch (cause) {
@@ -381,7 +387,7 @@ export function useApp() {
         await chat.deliver(
           client,
           session.id,
-          { text: request.query, files, model: server.defaultModel.value, agent: server.agent },
+          { text: request.query, files, model, agent: server.agent },
           directory,
         )
       } catch (cause) {
@@ -565,7 +571,14 @@ export function useApp() {
     return { ok: true }
   }
 
-  async function newChat() {
+  /**
+   * A new conversation in the open project.
+   *
+   * The model is the app's default unless the caller names one — the launcher's
+   * model tag does, through `openHandoff`. Selecting the conversation publishes
+   * its own model to the picker, so the prompt that follows runs on it.
+   */
+  async function newChat(model: ModelRef | null = server.defaultModel.value) {
     const client = connection.client.value
     if (!client) return null
     // An archived project's folder is gone, so there is nowhere to run a new
@@ -573,7 +586,7 @@ export function useApp() {
     if (projects.isArchived(server.directory.value)) return null
     const session = await sessions.create(
       client,
-      { agent: server.agent, model: server.defaultModel.value ?? undefined },
+      { agent: server.agent, model: model ?? undefined },
       server.directory.value,
     )
     if (server.directory.value) {

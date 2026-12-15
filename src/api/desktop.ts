@@ -6,6 +6,7 @@
  * degrade gracefully instead of assuming the git IPC surface exists.
  */
 
+import type { ModelRef } from "@/api/types"
 import type { ConversationState } from "@/utils/sessionState"
 
 export type GitScope = "staged" | "worktree" | "untracked"
@@ -314,6 +315,13 @@ export interface StudioHandoff {
   /** Pictures carried with the prompt, anchored into `query` by their mentions. */
   files?: StudioHandoffFile[]
   /**
+   * The model the conversation should run on — the launcher's model tag. Its
+   * identity only: the name a server gives a model is its own business, and a
+   * model this server does not offer falls back to the app's default rather
+   * than starting a conversation that cannot run.
+   */
+  model?: ModelRef
+  /**
    * Deliver the prompt without raising the window or moving the studio: the
    * conversation is started and listed, but the project and conversation on
    * screen stay put. "Send without switching", for the launcher's Ctrl+Enter.
@@ -321,10 +329,32 @@ export interface StudioHandoff {
   background?: boolean
 }
 
+/** One model as the launcher's picker offers it. */
+export interface StudioModelOffer {
+  providerID: string
+  id: string
+  /** The catalogue's friendly name, or the raw id when it has none. */
+  name: string
+  /** The provider's own name, for the line under the model. */
+  providerName: string
+}
+
+/** What `/models` publishes: the starred models, and the app's own default. */
+export interface StudioModelList {
+  favorites: StudioModelOffer[]
+  default: ModelRef | null
+}
+
 /** Handoffs from the loopback endpoint, relayed by the main process. */
 export interface DesktopStudioApi {
   /** Subscribe to handoffs; returns an unsubscribe function. */
   onHandoff(listener: (request: StudioHandoff) => void): () => void
+  /**
+   * Publish the models a launcher may offer, for the loopback `/models`. The
+   * list is pushed whole whenever it changes — it is this window's own
+   * localStorage that holds the starred keys.
+   */
+  publishModels(list: StudioModelList): void
 }
 
 /**

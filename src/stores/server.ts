@@ -208,6 +208,19 @@ export function useServer() {
   }
 
   /**
+   * A model a caller named by its identity — the launcher's model tag — when
+   * this catalogue still offers it.
+   *
+   * `null` for a model that is gone, so a handoff naming one falls back to the
+   * app's default instead of starting a conversation on something that cannot
+   * run. The variant the identity lacks is filled in here, as it is for the
+   * default.
+   */
+  function resolveModel(model: ModelRef | null | undefined): ModelRef | null {
+    return model && isModelAvailable(model) ? withVariant(model) : null
+  }
+
+  /**
    * Point the picker at the conversation being opened.
    *
    * A conversation runs on the model it was started on, so that is what the
@@ -453,6 +466,7 @@ export function useServer() {
     savedDirectory,
     clearSavedDirectory,
     applySessionModel,
+    resolveModel,
     reset,
     removeProject,
     clearProject,

@@ -18,7 +18,15 @@
  * conversation in the window. It takes either its arguments in the query string
  * (`?directory=…&query=…`), so a text-only caller can send the typed text
  * through `%s` without pasting it into a shell, or a JSON body carrying pictures
- * as well — a prompt whose images sit between its words, not in a strip.
+ * as well — a prompt whose images sit between its words, not in a strip. A body
+ * may name a model too (`model: {providerID, id}`); without one the new
+ * conversation starts on the model the app would start any new conversation on.
+ *
+ * `/models` answers a caller that wants to offer those models itself: the ones
+ * starred in the picker, with the names the catalogue gives them, plus the
+ * model a new conversation starts on when none is named. The list lives in the
+ * renderer's `localStorage`, so the window publishes it (`publishModels`) and
+ * this endpoint is only the way another program reads it.
  *
  * Freshness is decided here rather than in the renderer: a tab that crashes
  * never sends its beacon, so a report older than `EXPIRY_MS` is dropped. The
@@ -56,6 +64,12 @@ const MAX_CONVERSATIONS = 40
 const MAX_TITLE = 200
 const MAX_REASON = 80
 const MAX_URL = 500
+
+/** How many starred models may be published, and how long a name may be. */
+const MAX_FAVORITES = 200
+const MAX_PROVIDER_ID = 120
+const MAX_MODEL_ID = 200
+const MAX_MODEL_NAME = 120
 
 /** A session id the studio can open: `ses_` and URL-safe characters. */
 const SESSION_ID = /^ses_[A-Za-z0-9_-]+$/
@@ -136,16 +150,24 @@ function handoffFile(raw, query) {
  * off the conversation it is showing, so a caller can hand something over while
  * the reader keeps working. The flag travels with the request; everything else
  * about it is unchanged.
+ *
+ * A `model` names what the conversation should run on — the launcher's model
+ * tag. It is an identity, not a preference: a model this server does not offer
+ * is the renderer's to refuse, and a request without one leaves the model to
+ * the app's own default. Only a JSON body can carry it; the query-string form
+ * predates the tag and stays text-only.
  */
 function readHandoff(url, body) {
   let directory = url.searchParams.get("directory")?.trim()
   let query = url.searchParams.get("query") ?? ""
   let files
+  let model
   let background = url.searchParams.get("background") === "1" || url.searchParams.get("background") === "true"
   if (body && typeof body === "object") {
     if (typeof body.directory === "string") directory = body.directory.trim()
     if (typeof body.text === "string") query = body.text
     if (body.background === true) background = true
+    model = handoffModel(body.model)
     if (Array.isArray(body.files)) {
       files = body.files
         .slice(0, MAX_HANDOFF_FILES)
@@ -158,6 +180,7 @@ function readHandoff(url, body) {
   const sliced = query.slice(0, MAX_QUERY)
   const request = { directory: path.normalize(bounded), query: sliced }
   if (background) request.background = true
+  if (model) request.model = model
   if (files?.length) {
     // Mentions were validated against the untrimmed query; trimming the tail
     // would invalidate only ranges that pointed past it, so rebuild them.
@@ -168,6 +191,57 @@ function readHandoff(url, body) {
     })
   }
   return request
+}
+
+/**
+ * The model a handoff names, or undefined when it names none.
+ *
+ * `providerID` and `id` are what opencode and the picker agree a model is; the
+ * display name is deliberately not part of the request, so a caller cannot
+ * rename a model into something else by accident.
+ */
+function handoffModel(raw) {
+  if (!raw || typeof raw !== "object") return undefined
+  const providerID = text(
+    typeof raw.providerID === "string" ? raw.providerID.trim() : undefined,
+    MAX_PROVIDER_ID,
+  )
+  const id = text(typeof raw.id === "string" ? raw.id.trim() : undefined, MAX_MODEL_ID)
+  if (!providerID || !id) return undefined
+  return { providerID, id }
+}
+
+/** One model as `/models` publishes it, or undefined when it is not one. */
+function publishedModel(raw) {
+  if (!raw || typeof raw !== "object") return undefined
+  const providerID = text(
+    typeof raw.providerID === "string" ? raw.providerID.trim() : undefined,
+    MAX_PROVIDER_ID,
+  )
+  const id = text(typeof raw.id === "string" ? raw.id.trim() : undefined, MAX_MODEL_ID)
+  if (!providerID || !id) return undefined
+  const name = text(typeof raw.name === "string" ? raw.name.trim() : undefined, MAX_MODEL_NAME)
+  const providerName = text(
+    typeof raw.providerName === "string" ? raw.providerName.trim() : undefined,
+    MAX_MODEL_NAME,
+  )
+  return { providerID, id, name: name ?? id, providerName: providerName ?? providerID }
+}
+
+/** The published model list, bounded and deduplicated by identity. */
+function normalizeModels(raw) {
+  const list = Array.isArray(raw?.favorites) ? raw.favorites : []
+  const seen = new Set()
+  const favorites = []
+  for (const entry of list.slice(0, MAX_FAVORITES)) {
+    const model = publishedModel(entry)
+    if (!model) continue
+    const key = `${model.providerID}::${model.id}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    favorites.push(model)
+  }
+  return { at: Date.now(), favorites, default: publishedModel(raw?.default) ?? null }
 }
 
 /** Read a request body up to a limit, or reject when it runs past it. */
@@ -203,6 +277,8 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
   const focusListeners = new Set()
   let server = null
   let sweepTimer = null
+  /** The model list the window last published, or null before its first push. */
+  let publishedModels = null
 
   /** Every live tab, newest first, as one payload. */
   function snapshot() {
@@ -344,6 +420,17 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
       send(res, 202, JSON.stringify({ ok: true, session }))
       return
     }
+    if (url.pathname === "/models") {
+      if (req.method !== "GET") {
+        send(res, 405, JSON.stringify({ error: "method not allowed" }))
+        req.resume()
+        return
+      }
+      // Nothing is read from the body; the list was pushed by the window.
+      req.resume()
+      send(res, 200, JSON.stringify(publishedModels ?? normalizeModels(null)))
+      return
+    }
     if (url.pathname === "/handoff") {
       if (req.method !== "POST") {
         send(res, 405, JSON.stringify({ error: "method not allowed" }))
@@ -470,12 +557,32 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
       server?.close()
       server = null
       clients.clear()
+      publishedModels = null
       handoffListeners.clear()
       focusListeners.clear()
     },
 
     /** The live picture, for the renderer's first paint and for a manual look. */
     snapshot,
+
+    /**
+     * Publish the starred models, for a local caller that offers them itself —
+     * the launcher's `model:` tag.
+     *
+     * The list belongs to the window (the picker's starred models are in its
+     * `localStorage`), so it is pushed whole whenever it changes rather than
+     * asked for over the endpoint: a push also covers the moment the catalogue
+     * arrives, which is when the starred keys finally have names. Anything that
+     * is not shaped like a report leaves the previous list standing.
+     */
+    publishModels(next) {
+      if (!next || typeof next !== "object") return false
+      publishedModels = normalizeModels(next)
+      return true
+    },
+
+    /** The published model list, for a test or a manual look. */
+    models: () => publishedModels ?? normalizeModels(null),
 
     /** Subscribe to changes; returns an unsubscribe function. Fires immediately. */
     onChange(listener) {

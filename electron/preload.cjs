@@ -131,6 +131,13 @@ const studioApi = {
     ipcRenderer.on("studio:handoff", wrapped)
     return () => ipcRenderer.removeListener("studio:handoff", wrapped)
   },
+  /**
+   * The models a launcher may offer for the next conversation: the starred ones
+   * with their catalogue names, and the model a new conversation starts on. The
+   * list lives in this window's localStorage, so it is pushed whenever it
+   * changes and the main process serves it at the loopback `/models`.
+   */
+  publishModels: (payload) => ipcRenderer.send("studio:models", payload),
 }
 
 /**

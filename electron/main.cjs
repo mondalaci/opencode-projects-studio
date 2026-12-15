@@ -406,6 +406,14 @@ function registerIpc() {
   // different channels: an `invoke` reply is not something `on` can hear.
   ipcMain.handle("webchat:status-current", () => statusServer?.snapshot() ?? { clients: [] })
 
+  // The starred models live in the window's localStorage, so the window pushes
+  // them for the endpoint to hold: the launcher reads them from there to offer
+  // its `model:` tag. Sent rather than invoked — nothing in the window waits on
+  // the endpoint accepting it.
+  ipcMain.on("studio:models", (event, payload) => {
+    if (senderWindow(event)) statusServer?.publishModels(payload)
+  })
+
   ipcMain.handle("app:info", () => ({
     name: app.getName(),
     version: app.getVersion(),

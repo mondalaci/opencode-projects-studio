@@ -8,9 +8,13 @@ import Spinner from "./components/Spinner.vue"
 import WindowResizeHandles from "./components/WindowResizeHandles.vue"
 import { useApp } from "@/stores/app"
 import { useFaviconProgress } from "@/stores/favicon"
+import { useHandoffModels } from "@/stores/handoffModels"
 
 const app = useApp()
 useFaviconProgress()
+// The launcher's `model:` list is this window's starred models; publishing them
+// is part of the app running, not of any one screen.
+useHandoffModels()
 const connected = app.connection.connected
 
 // Keep the picker hidden while we try to restore the last server, so it does
