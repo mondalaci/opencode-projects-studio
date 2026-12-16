@@ -36,6 +36,33 @@ const rows = computed(() => {
 const current = computed<McpServer | undefined>(() => rows.value[selected.value])
 const isPending = (server: McpServer) => mcp.pending.value.includes(server.name)
 
+/**
+ * The one line under the list, for the highlighted row.
+ *
+ * It carries the reason a row needs attention, or the configuration path when
+ * it does not — and it is always exactly one line, whatever the row is saying.
+ * The dialog is centered, so anything that changed its height would move every
+ * row up or down by half as much, and the row that slid in under a pointer that
+ * never moved would take the highlight: the dialog grows, the highlight jumps,
+ * the dialog shrinks back, and the two flicker against each other for as long
+ * as the window is watched. A strip of a fixed height cannot do that, so what is
+ * too long for it belongs in its tooltip instead of in another line.
+ */
+const detailLine = computed(() => {
+  const server = current.value
+  if (!server) return ""
+  return errorText(server) || `Configuration: mcp.servers.${server.name}`
+})
+
+/** What the strip cannot fit, read by the pointer that rests on it. */
+const detailTitle = computed(() => {
+  const server = current.value
+  if (!server || !errorText(server)) return undefined
+  const parts = [`Status: ${server.status.status}`, `Configuration: mcp.servers.${server.name}`]
+  if (server.integrationID) parts.push(`Integration: ${server.integrationID}`)
+  return `${errorText(server)}\n${parts.join(" · ")}`
+})
+
 // A filter can shrink the list out from under the highlight.
 watch(rows, () => {
   selected.value = Math.min(selected.value, Math.max(0, rows.value.length - 1))
@@ -157,14 +184,11 @@ function returnToBrowser() {
         {{ mcp.servers.value.length ? "No matching servers" : "No MCP servers are configured" }}
       </p>
 
-      <!-- The detail behind a row that says "Failed" or "Sign in required". -->
-      <div v-if="errorText(current)" class="section detail">
-        <p class="message">{{ errorText(current) }}</p>
-        <p v-if="current" class="context">
-          Status: {{ current.status.status }} · Configuration: mcp.servers.{{ current.name }}
-          <template v-if="current.integrationID"> · Integration: {{ current.integrationID }}</template>
-        </p>
-      </div>
+      <!-- The highlighted row's detail, held to one line so the list above it
+           keeps still while the pointer walks down it. -->
+      <p v-if="current" class="detail" :class="{ problem: !!errorText(current) }" :title="detailTitle">
+        {{ detailLine }}
+      </p>
 
       <!-- The sign-in the server is waiting on, if there is one. -->
       <div v-if="mcp.signIn.value" class="section signin">
@@ -354,12 +378,20 @@ function returnToBrowser() {
 .message.bad {
   color: var(--danger);
 }
-.context {
-  margin: 6px 0 0;
-  font-family: var(--font-mono);
-  font-size: 11px;
+.detail {
+  /* One line, whatever it says: the strip's height is what keeps the list above
+     it from moving, so it may neither wrap nor grow with its text. */
+  margin: 0;
+  padding: 2px 16px 10px;
+  font-size: 11.5px;
+  line-height: 1.5;
   color: var(--text-faint);
-  word-break: break-all;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.detail.problem {
+  color: var(--text-muted);
 }
 .signin-title {
   margin: 0 0 6px;
