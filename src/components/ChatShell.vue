@@ -288,12 +288,14 @@ function onKeyDown(event: KeyboardEvent) {
     }
     // Ctrl+ArrowUp / Ctrl+ArrowDown walk the open project's conversations in the
     // sidebar's newest-first order: up toward the newer ones, down toward the
-    // older. Alt+arrow is the prompt-stepping pair, so the two never collide.
+    // older. Over a diff they walk the changed files instead, in the panel's
+    // order. Alt+arrow is the prompt-stepping pair, so the two never collide.
     // Once more a closer handler — the composer's slash menu, a sidebar filter,
     // the focused project list — may have claimed the arrows.
     if (!event.defaultPrevented && (event.code === "ArrowUp" || event.code === "ArrowDown")) {
       event.preventDefault()
-      void cycleSession(event.code === "ArrowDown" ? 1 : -1)
+      if (activeDiff.value) void git.cycleDiff(event.code === "ArrowDown" ? 1 : -1)
+      else void cycleSession(event.code === "ArrowDown" ? 1 : -1)
       return
     }
     if (event.code === "KeyR") {
@@ -380,13 +382,14 @@ function onKeyDown(event: KeyboardEvent) {
     case shortcutKeys.promptUp:
       // The composer's command menu walks its rows with the arrows, and claims
       // them with `preventDefault`; a closer handler wins, as it does for the
-      // page-stepping pair above.
-      if (event.defaultPrevented) break
+      // page-stepping pair above. Over a diff the same pair jumps between the
+      // diffed sections, which the viewer claims for itself.
+      if (event.defaultPrevented || activeDiff.value) break
       event.preventDefault()
       requestPromptStep("up")
       break
     case shortcutKeys.promptDown:
-      if (event.defaultPrevented) break
+      if (event.defaultPrevented || activeDiff.value) break
       event.preventDefault()
       requestPromptStep("down")
       break

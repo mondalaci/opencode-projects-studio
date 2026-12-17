@@ -163,6 +163,15 @@ const changeRows = computed<GitRow[]>(() =>
 
 const total = computed(() => stagedRows.value.length + changeRows.value.length)
 
+/**
+ * Every changed file, in the order the panel lists them: staged above changed in
+ * a single repository, or one repository after another when the project groups
+ * sub-repositories. Ctrl+↑/↓ walks this list while a diff is open.
+ */
+const orderedRows = computed<GitRow[]>(() =>
+  multi.value ? repoGroups.value.flatMap((group) => group.rows) : [...stagedRows.value, ...changeRows.value],
+)
+
 /** True while the app has a usable git bridge and a repository to report on. */
 const active = computed(() => available.value && repo.value.isRepo)
 
@@ -343,6 +352,31 @@ export function useGit() {
     diffSeq++
   }
 
+  /**
+   * Open the next (`+1`) or previous (`-1`) changed file in the panel's order,
+   * wrapping around at either end.
+   */
+  async function cycleDiff(delta: 1 | -1) {
+    const list = orderedRows.value
+    if (!list.length) return
+    const selected = selection.value
+    const index = selected
+      ? list.findIndex(
+          (row) =>
+            row.dir === selected.dir &&
+            row.path === selected.path &&
+            row.scope === selected.scope,
+        )
+      : -1
+    if (index === -1) {
+      await open(list[0])
+      return
+    }
+    const target = list[(index + delta + list.length) % list.length]
+    if (target === list[index]) return
+    await open(target)
+  }
+
   /** Re-read the open patch (used by the viewer's refresh action). */
   async function reloadDiff() {
     const selected = selection.value
@@ -424,6 +458,7 @@ export function useGit() {
     refresh,
     setDirectory,
     open,
+    cycleDiff,
     closeDiff,
     reloadDiff,
     stage,

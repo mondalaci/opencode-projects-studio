@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from "vue"
+import { computed, onBeforeUnmount, ref, watch } from "vue"
 import { drawChangeMap, type ChangeMark, type ChangeSpan } from "@/utils/changeMap"
 
 /**
@@ -25,6 +25,26 @@ const props = defineProps<{
 
 const canvas = ref<HTMLCanvasElement | null>(null)
 const viewport = ref({ top: 0, height: 0, visible: false })
+
+/** Smallest the block may be drawn, so it stays visible in a very long file. */
+const MIN_VIEWPORT_HEIGHT = 3
+
+/**
+ * The viewport block's placement. A block shorter than the minimum is grown
+ * around the true viewport's centre rather than downward from its top: anchoring
+ * the growth at the top shifted the block away from the rows it marks and let it
+ * run off the bottom of the strip whenever the viewport was tiny.
+ */
+const block = computed(() => {
+  if (!viewport.value.visible) return null
+  let { top, height } = viewport.value
+  if (height < MIN_VIEWPORT_HEIGHT) {
+    const centre = top + height / 2
+    top = Math.min(100 - MIN_VIEWPORT_HEIGHT, Math.max(0, centre - MIN_VIEWPORT_HEIGHT / 2))
+    height = MIN_VIEWPORT_HEIGHT
+  }
+  return { top: `${top}%`, height: `${height}%` }
+})
 
 /** The change colours come from the theme, so light mode reads correctly. */
 function colours() {
@@ -166,13 +186,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="overview" title="Change map — click or drag to move through the file" @pointerdown="onPointerDown">
+  <div
+    class="overview"
+    title="Change map — click or drag to move through the file; Alt+↑/↓ jumps between changes"
+    @pointerdown="onPointerDown"
+  >
     <canvas ref="canvas" class="map"></canvas>
-    <div
-      v-if="viewport.visible"
-      class="viewport"
-      :style="{ top: `${viewport.top}%`, height: `${Math.max(viewport.height, 3)}%` }"
-    ></div>
+    <div v-if="block" class="viewport" :style="{ top: block.top, height: block.height }"></div>
   </div>
 </template>
 

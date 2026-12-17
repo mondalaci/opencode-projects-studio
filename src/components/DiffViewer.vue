@@ -166,10 +166,109 @@ function close() {
   git.closeDiff()
 }
 
+/** Row indices at which each contiguous changed block starts, in the current view. */
+function blockStarts(changed: boolean[]): number[] {
+  const starts: number[] = []
+  let inside = false
+  for (let index = 0; index < changed.length; index++) {
+    if (changed[index] && !inside) starts.push(index)
+    inside = changed[index]
+  }
+  return starts
+}
+
+/**
+ * The first rendered row of every changed block — the diffed sections
+ * Alt+↑/↓ steps through. Split rows pair a removal with its addition, while
+ * unified rows show them consecutively; the runs are the same sections either
+ * way, just indexed in whichever list is on screen.
+ */
+const sectionRows = computed(() => {
+  if (view.value === "split") {
+    return blockStarts(
+      rows.value.split.map((row) => row.kind === "line" && (row.left?.type === "del" || row.right?.type === "add")),
+    )
+  }
+  return blockStarts(rows.value.unified.map((line) => line.type === "del" || line.type === "add"))
+})
+
+/**
+ * Which section the last jump landed on. Any other scroll clears it, so the
+ * next jump is chosen relative to the viewport instead of the remembered one.
+ */
+let activeSection: number | null = null
+/** The scrollTop a jump set, to tell its own scroll event from the user's. */
+let jumpTop: number | null = null
+
+function onBodyScroll() {
+  const body = bodyEl.value
+  if (!body) return
+  if (jumpTop !== null && Math.abs(body.scrollTop - jumpTop) <= 1) {
+    jumpTop = null
+    return
+  }
+  jumpTop = null
+  activeSection = null
+}
+
+function jumpSection(direction: 1 | -1) {
+  const body = bodyEl.value
+  const starts = sectionRows.value
+  if (!body || !starts.length) return
+  const trs = body.querySelectorAll<HTMLElement>("tbody tr")
+  const bodyTop = body.getBoundingClientRect().top - body.scrollTop
+  const topOf = (index: number) => {
+    const row = trs[starts[index]]
+    return row ? row.getBoundingClientRect().top - bodyTop : 0
+  }
+
+  let target: number | null = null
+  if (activeSection !== null && activeSection < starts.length) {
+    const candidate = activeSection + direction
+    if (candidate >= 0 && candidate < starts.length) target = candidate
+  } else {
+    // With no remembered section, the next one lies past the upper third of the
+    // viewport and the previous one lies before it.
+    const reference = body.scrollTop + body.clientHeight / 3
+    if (direction === 1) {
+      for (let index = 0; index < starts.length; index++) {
+        if (topOf(index) > reference) {
+          target = index
+          break
+        }
+      }
+    } else {
+      for (let index = starts.length - 1; index >= 0; index--) {
+        if (topOf(index) < reference) {
+          target = index
+          break
+        }
+      }
+    }
+  }
+  if (target === null) return
+
+  // Land the section's first changed row at the upper third of the viewport, so
+  // there is context above it and the rest of the change is in view below.
+  const maxTop = Math.max(0, body.scrollHeight - body.clientHeight)
+  const scrollTop = Math.min(maxTop, Math.max(0, topOf(target) - body.clientHeight / 3))
+  jumpTop = scrollTop
+  activeSection = target
+  body.scrollTop = scrollTop
+}
+
 function onKeydown(event: KeyboardEvent) {
-  if (event.key === "Escape" && openDiff.value) {
+  if (!openDiff.value) return
+  if (event.key === "Escape") {
     event.stopPropagation()
     close()
+    return
+  }
+  if (event.altKey && !event.ctrlKey && !event.metaKey && (event.code === "ArrowUp" || event.code === "ArrowDown")) {
+    if (event.defaultPrevented) return
+    event.preventDefault()
+    event.stopPropagation()
+    jumpSection(event.code === "ArrowDown" ? 1 : -1)
   }
 }
 
@@ -178,9 +277,16 @@ function onKeydown(event: KeyboardEvent) {
 watch(
   () => `${openDiff.value?.request.dir ?? ""}\u0000${openDiff.value?.request.path ?? ""}\u0000${openDiff.value?.request.scope ?? ""}`,
   () => {
+    activeSection = null
+    jumpTop = null
     bodyEl.value?.scrollTo({ top: 0 })
   },
 )
+
+watch(view, () => {
+  activeSection = null
+  jumpTop = null
+})
 
 onMounted(() => window.addEventListener("keydown", onKeydown))
 onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
@@ -228,7 +334,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
     <div v-else-if="!hasContent" class="state">{{ emptyNote }}</div>
 
     <div v-else class="diff-pane">
-      <div ref="bodyEl" class="diff-body">
+      <div ref="bodyEl" class="diff-body" @scroll.passive="onBodyScroll">
         <p v-if="diff.truncated" class="notice">Patch truncated — the diff is larger than the viewer shows.</p>
 
         <!-- Split: the two versions side by side, each half a gutter and its code. -->
