@@ -190,6 +190,12 @@ const APPROXIMATE_LIMIT = 5
 const DEFAULT_DIMS = 384
 /** Re-embedding backoff after a failure, capped. */
 const EMBED_RETRY_MS = 15_000
+/**
+ * How long a query waits for the embedding worker before the answer degrades
+ * to BM25 alone. The worker may still be finishing a backfill batch, and a
+ * lexical answer now beats a client that thinks the whole service is offline.
+ */
+const QUERY_EMBED_TIMEOUT_MS = 2500
 
 /**
  * A message's tool calls contribute their arguments when they read as a
@@ -961,7 +967,22 @@ async function vectorRanked(query, source, directory, allow) {
   if (!vectorsReady()) return []
   let vector
   try {
-    const embedded = await embeddings.embed([query])
+    const embedded = await new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error("query embedding timed out")),
+        QUERY_EMBED_TIMEOUT_MS,
+      )
+      embeddings.embed([query]).then(
+        (value) => {
+          clearTimeout(timer)
+          resolve(value)
+        },
+        (error) => {
+          clearTimeout(timer)
+          reject(error)
+        },
+      )
+    })
     vector = Buffer.from(embedded.vectors.buffer, embedded.vectors.byteOffset, embedded.vectors.byteLength)
   } catch (error) {
     lastEmbed = { error: String(error?.message ?? error), at: Date.now() }

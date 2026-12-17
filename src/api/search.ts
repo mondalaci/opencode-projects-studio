@@ -152,12 +152,16 @@ export function createSearchClient(options: SearchClientOptions) {
     mode: SearchMode = "hybrid",
     includePrivate?: string,
   ): Promise<SearchAnswer> {
+    // The request waits on the embedding worker, which may be mid-batch over
+    // the backfill; a busy local index can outlast a short deadline without
+    // the service being down. Offline is decided by the health probe, not by
+    // one slow answer.
     const data = await request<{
       mode?: SearchMode
       results?: ContentHit[]
       approximate?: boolean
       vector?: VectorState
-    }>("/search", { q: query, limit, directory, mode, includePrivate }, 3000)
+    }>("/search", { q: query, limit, directory, mode, includePrivate }, 10000)
     return {
       mode: data.mode ?? mode,
       results: data.results ?? [],
@@ -167,7 +171,7 @@ export function createSearchClient(options: SearchClientOptions) {
   }
 
   /** Health of the service, narrowed to the configured source. */
-  async function searchHealth(timeout = 1500): Promise<SearchHealth | null> {
+  async function searchHealth(timeout = 5000): Promise<SearchHealth | null> {
     try {
       const data = await request<{ ok: boolean; sources?: SearchSourceHealth[]; vector?: VectorState }>(
         "/health",

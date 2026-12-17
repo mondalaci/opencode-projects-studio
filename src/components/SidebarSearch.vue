@@ -229,6 +229,34 @@ async function recent(active: typeof client.value): Promise<Hit[]> {
   }
 }
 
+/** Show one content-search answer and record which retriever produced it. */
+function applyAnswer(answer: Awaited<ReturnType<typeof searchContent>>) {
+  // An approximate answer is ordered by meaning, and that order is the only
+  // thing that makes the list useful; a real answer is a set of matches the
+  // reader expects newest first, like the sidebar's list.
+  const list = answer.results
+    .filter((hit) => visibleHit(hit))
+    .map((hit) => ({
+      id: hit.sessionID,
+      title: hit.title || "Untitled",
+      updated: hit.updated,
+      snippet: hit.snippet,
+      directory: hit.directory,
+      approximate: answer.approximate,
+      lexicalCount: hit.lexicalCount,
+      bm25: hit.bm25,
+      vectorCount: hit.vectorCount,
+      distance: hit.distance,
+      score: hit.score,
+    }))
+  hits.value = answer.approximate ? list : byRecency(list)
+  approximate.value = Boolean(answer.approximate)
+  // The service says which retriever ran: a hybrid request that lost its
+  // vectors reports "keyword", and the header says so rather than lying.
+  mode.value = answer.mode === "hybrid" ? "hybrid" : "content"
+  vector.value = answer.vector ?? null
+}
+
 async function run(raw: string) {
   const active = client.value
   const search = raw.trim()
@@ -238,42 +266,40 @@ async function run(raw: string) {
   try {
     if (!search) {
       approximate.value = false
-      hits.value = await recent(active)
+      const list = await recent(active)
+      if (seq !== requestSeq) return
+      hits.value = list
     } else {
-      let done = false
+      let answered = false
       try {
         const answer = await searchContent(search, 30, scopedDirectory(), "hybrid", includePrivate.value)
         if (seq !== requestSeq) return
-        // An approximate answer is ordered by meaning, and that order is the
-        // only thing that makes the list useful; a real answer is a set of
-        // matches the reader expects newest first, like the sidebar's list.
-        const list = answer.results
-          .filter((hit) => visibleHit(hit))
-          .map((hit) => ({
-            id: hit.sessionID,
-            title: hit.title || "Untitled",
-            updated: hit.updated,
-            snippet: hit.snippet,
-            directory: hit.directory,
-            approximate: answer.approximate,
-            lexicalCount: hit.lexicalCount,
-            bm25: hit.bm25,
-            vectorCount: hit.vectorCount,
-            distance: hit.distance,
-            score: hit.score,
-          }))
-        hits.value = answer.approximate ? list : byRecency(list)
-        approximate.value = Boolean(answer.approximate)
-        // The service says which retriever ran: a hybrid request that lost its
-        // vectors reports "keyword", and the header says so rather than lying.
-        mode.value = answer.mode === "hybrid" ? "hybrid" : "content"
-        vector.value = answer.vector ?? null
-        done = true
+        applyAnswer(answer)
+        answered = true
       } catch {
+        // One timed-out request does not prove the service is offline: the
+        // embedding worker can be mid-batch while the index itself is healthy.
+        // Ask the health endpoint before deciding, and retry the query once if
+        // the service answers.
+        const health = await searchHealth()
+        if (seq !== requestSeq) return
+        if (health) {
+          mode.value = health.vector?.ready ? "hybrid" : "content"
+          vector.value = health.vector ?? null
+          try {
+            const answer = await searchContent(search, 30, scopedDirectory(), "hybrid", includePrivate.value)
+            if (seq !== requestSeq) return
+            applyAnswer(answer)
+            answered = true
+          } catch {
+            /* the retry failed too; fall back to title search below */
+          }
+        }
+      }
+      if (!answered) {
+        if (seq !== requestSeq) return
         // Service offline: fall back to server title search below.
         mode.value = "fallback"
-      }
-      if (!done) {
         approximate.value = false
         const list = active
           ? await app.sessions.query(active, { directory: scopedDirectory(), search, limit: 100000 })
@@ -376,10 +402,12 @@ onMounted(() => {
   window.addEventListener("keydown", onWindowKeydown)
   void searchHealth().then(async (health) => {
     if (health) {
-      mode.value = health.vector?.ready ? "hybrid" : "content"
+      // A search may already have answered while this probe was in flight; its
+      // answer is fresher than the probe's guess.
+      if (mode.value === "unknown") mode.value = health.vector?.ready ? "hybrid" : "content"
       vector.value = health.vector ?? null
       total.value = await scopedTotal()
-    } else {
+    } else if (mode.value === "unknown") {
       mode.value = "fallback"
     }
   })
