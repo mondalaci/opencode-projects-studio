@@ -27,6 +27,8 @@ export interface FileView {
   preview: FilePreview | null
   /** Why a binary file has no preview, when the main process gave a reason. */
   previewError: string | null
+  /** Where the file is on disk, so relative links and pictures inside it resolve beside it. */
+  absolute: string | null
 }
 
 const view = ref<FileView | null>(null)
@@ -75,6 +77,7 @@ export function useFileViewer() {
       truncated: false,
       preview: null,
       previewError: null,
+      absolute: null,
     }
     if (!api || !dir) {
       view.value = { ...view.value, loading: false, error: "Reading files needs the desktop app" }
@@ -98,6 +101,7 @@ export function useFileViewer() {
         truncated: Boolean(result.truncated),
         preview: media.preview,
         previewError: media.error,
+        absolute: result.absolute ?? null,
       }
     } catch (err) {
       if (current !== seq) return
@@ -111,6 +115,7 @@ export function useFileViewer() {
         truncated: false,
         preview: null,
         previewError: null,
+        absolute: null,
       }
     }
   }

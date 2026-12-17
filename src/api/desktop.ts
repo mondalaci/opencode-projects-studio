@@ -136,6 +136,8 @@ export interface FileReadResult {
   size?: number
   /** True when only the head of the file was returned. */
   truncated?: boolean
+  /** Where the file is on disk, resolved against the project when it was relative. */
+  absolute?: string
 }
 
 /** An image a reply points at by absolute path, as a data URL. */

@@ -39,6 +39,15 @@ const shownLines = computed(() => allLines.value.slice(0, MAX_RENDERED_LINES))
 /** A markdown file, whose text is drawn as a document instead of as source. */
 const isDocument = computed(() => /\.(md|markdown)$/i.test(view.value?.path ?? ""))
 
+/** The directory the open document sits in, for the pictures it names relative to itself. */
+const documentDir = computed(() => {
+  const absolute = view.value?.absolute
+  if (!absolute) return undefined
+  const cut = Math.max(absolute.lastIndexOf("/"), absolute.lastIndexOf("\\"))
+  if (cut < 0) return undefined
+  return cut === 0 ? absolute.slice(0, 1) : absolute.slice(0, cut)
+})
+
 /** The file's own name, for an image's alt text. */
 const name = computed(() => view.value?.path.split(/[\\/]/).pop() ?? "")
 
@@ -151,7 +160,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
 
     <div v-else-if="isDocument" class="body doc">
       <p v-if="view.truncated" class="notice">Showing the beginning of this file.</p>
-      <Markdown :text="text" />
+      <Markdown :text="text" :base-dir="documentDir" />
     </div>
 
     <div v-else class="body">

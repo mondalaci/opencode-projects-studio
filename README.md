@@ -704,8 +704,10 @@ wrote to the artifacts tree, a path in the project — opens it in the studio
 rather than in the browser. The file takes the centre pane, read-only, and `Esc`
 or the arrow in its header brings the conversation back. A markdown file is
 drawn as the document it is, headings and links included, and a link inside it
-opens the next file the same way. Only a link that leaves this machine — an
-`http(s)` URL, a mail link — still goes to the OS browser.
+opens the next file the same way. A picture the document names relative to
+itself — beside it or up a directory — is read from the document's own folder
+and drawn inline. Only a link that leaves this machine — an `http(s)` URL, a
+mail link — still goes to the OS browser.
 
 ## Keyboard shortcuts
 

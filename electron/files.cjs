@@ -17,8 +17,12 @@ const MAX_FILES = 40_000
 const MAX_DEPTH = 12
 /** A glance view, not an editor: read enough to be useful, never the whole file. */
 const MAX_FILE_BYTES = 256 * 1024
-/** An inline image travels as a data URL, so it has to stay worth a message. */
-const MAX_IMAGE_BYTES = 20 * 1024 * 1024
+/**
+ * An inline image travels as a data URL, so it has to stay worth a message.
+ * A camera-resolution PNG can run past twenty megabytes — a 2000×2500 post
+ * illustration lands around 25 — so the ceiling matches the media preview's.
+ */
+const MAX_IMAGE_BYTES = 32 * 1024 * 1024
 /**
  * A preview is carried the same way, base64 being a third larger than the file,
  * so the ceiling is about what the IPC copy of one file may cost rather than
@@ -212,6 +216,7 @@ async function read(dir, target) {
       size: stat.size,
       bytes: length,
       truncated: stat.size > length,
+      absolute: full,
       text: buffer.toString("utf8"),
     }
   } finally {

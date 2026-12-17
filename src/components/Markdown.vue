@@ -12,7 +12,13 @@ import { renderMarkdown } from "@/utils/markdown"
 import PronunciationBlock from "./PronunciationBlock.vue"
 import { parsePronunciation } from "@/utils/pronunciation"
 
-const props = defineProps<{ text: string; streaming?: boolean; autoplay?: boolean }>()
+const props = defineProps<{
+  text: string
+  streaming?: boolean
+  autoplay?: boolean
+  /** Directory of the document this markdown came from, for pictures named relative to it. */
+  baseDir?: string
+}>()
 
 /**
  * An image inside a message opens enlarged, and clicking it again brings back the
@@ -294,24 +300,52 @@ function decodePath(value: string): string {
 }
 
 /**
+ * A path resolved against the directory a markdown document lives in.
+ *
+ * A document's own pictures are written beside it — `![…](figure.png)` or
+ * `![…](../shared/figure.png)` — which is relative to the document and not to
+ * the app's origin. The renderer never fetches such a path itself; it hands the
+ * resolved path to the same main-process read an absolute one takes.
+ */
+function resolveAgainst(baseDir: string, relative: string): string {
+  const separator = baseDir.includes("\\") && !baseDir.includes("/") ? "\\" : "/"
+  const root = baseDir.replace(/[\\/]+$/, "")
+  const stack: string[] = []
+  for (const part of `${root}${separator}${relative}`.split(/[\\/]+/)) {
+    if (!part || part === ".") continue
+    if (part === "..") {
+      stack.pop()
+      continue
+    }
+    stack.push(part)
+  }
+  return `${root.startsWith("/") ? "/" : ""}${stack.join(separator)}`
+}
+
+/**
  * The filesystem path an image source names, or null when the browser is to
  * fetch it itself.
  *
- * A scheme, a protocol-relative URL or a relative path belongs to the browser;
- * only an absolute path, or one anchored at home with `~`, names a file this
- * machine holds. The tilde is handed over as written — the main process is the
- * one that knows where home is.
+ * A scheme or a protocol-relative URL belongs to the browser; an absolute path,
+ * or one anchored at home with `~`, names a file this machine holds. The tilde
+ * is handed over as written — the main process is the one that knows where home
+ * is. A relative path names a file only when the markdown came from a document
+ * on disk, which hands over the directory the picture sits beside.
  */
 function localImagePath(source: string | null): string | null {
   if (!source) return null
-  if (source === "~" || source.startsWith("~/")) return decodePath(source)
-  if (source.startsWith("file://")) {
-    const path = source.slice("file://".length)
+  const value = source.trim()
+  if (value === "~" || value.startsWith("~/")) return decodePath(value)
+  if (value.startsWith("file://")) {
+    const path = value.slice("file://".length)
     return path.startsWith("/") ? decodePath(path) : null
   }
-  if (!source.startsWith("/") || source.startsWith("//")) return null
-  if (/^[a-z][a-z0-9+.-]*:/i.test(source)) return null
-  return decodePath(source)
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith("//")) return null
+  if (value.startsWith("/") || value.startsWith("\\")) return decodePath(value)
+  if (!props.baseDir) return null
+  const relative = value.split(/[?#]/)[0]
+  if (!relative) return null
+  return resolveAgainst(props.baseDir, decodePath(relative))
 }
 
 /** The picture frame, struck through: what is drawn where a picture cannot be. */
@@ -591,7 +625,7 @@ onBeforeUnmount(() => {
 // One watcher over both sources so a response that finishes and settles its
 // final text in the same tick still sets `autoplayPending` before the widget is
 // built.
-watch([html, () => props.streaming], ([, streaming], [, prevStreaming]) => {
+watch([html, () => props.streaming, () => props.baseDir], ([, streaming], [, prevStreaming]) => {
   if (prevStreaming === true && streaming === false) autoplayPending = true
   requestAnimationFrame(renderAll)
 })
