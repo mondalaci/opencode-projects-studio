@@ -19,14 +19,16 @@
  * (`?directory=…&query=…`), so a text-only caller can send the typed text
  * through `%s` without pasting it into a shell, or a JSON body carrying pictures
  * as well — a prompt whose images sit between its words, not in a strip. A body
- * may name a model too (`model: {providerID, id}`); without one the new
- * conversation starts on the model the app would start any new conversation on.
+ * may name a model too (`model: {providerID, id, variant?}`); without one the
+ * new conversation starts on the model the app would start any new conversation
+ * on, and a variant names the reasoning effort that model should run at.
  *
  * `/models` answers a caller that wants to offer those models itself: the ones
- * starred in the picker, with the names the catalogue gives them, plus the
- * model a new conversation starts on when none is named. The list lives in the
- * renderer's `localStorage`, so the window publishes it (`publishModels`) and
- * this endpoint is only the way another program reads it.
+ * starred in the picker, with the names the catalogue gives them and the
+ * variant ids each model offers as its effort levels, plus the model a new
+ * conversation starts on when none is named. The list lives in the renderer's
+ * `localStorage`, so the window publishes it (`publishModels`) and this endpoint
+ * is only the way another program reads it.
  *
  * Freshness is decided here rather than in the renderer: a tab that crashes
  * never sends its beacon, so a report older than `EXPIRY_MS` is dropped. The
@@ -67,9 +69,11 @@ const MAX_URL = 500
 
 /** How many starred models may be published, and how long a name may be. */
 const MAX_FAVORITES = 200
+const MAX_VARIANTS = 32
 const MAX_PROVIDER_ID = 120
 const MAX_MODEL_ID = 200
 const MAX_MODEL_NAME = 120
+const MAX_VARIANT_ID = 80
 
 /** A session id the studio can open: `ses_` and URL-safe characters. */
 const SESSION_ID = /^ses_[A-Za-z0-9_-]+$/
@@ -152,10 +156,11 @@ function handoffFile(raw, query) {
  * about it is unchanged.
  *
  * A `model` names what the conversation should run on — the launcher's model
- * tag. It is an identity, not a preference: a model this server does not offer
- * is the renderer's to refuse, and a request without one leaves the model to
- * the app's own default. Only a JSON body can carry it; the query-string form
- * predates the tag and stays text-only.
+ * tag — and its optional `variant` the model's effort level. It is an identity,
+ * not a preference: a model this server does not offer is the renderer's to
+ * refuse (as is a variant the model does not offer), and a request without one
+ * leaves the model to the app's own default. Only a JSON body can carry it; the
+ * query-string form predates the tag and stays text-only.
  */
 function readHandoff(url, body) {
   let directory = url.searchParams.get("directory")?.trim()
@@ -208,7 +213,26 @@ function handoffModel(raw) {
   )
   const id = text(typeof raw.id === "string" ? raw.id.trim() : undefined, MAX_MODEL_ID)
   if (!providerID || !id) return undefined
-  return { providerID, id }
+  const variant = text(
+    typeof raw.variant === "string" ? raw.variant.trim() : undefined,
+    MAX_VARIANT_ID,
+  )
+  return variant ? { providerID, id, variant } : { providerID, id }
+}
+
+/** One model's effort levels as `/models` publishes them. */
+function publishedVariants(raw) {
+  const list = Array.isArray(raw) ? raw : []
+  const seen = new Set()
+  const variants = []
+  for (const value of list) {
+    const id = text(typeof value === "string" ? value.trim() : undefined, MAX_VARIANT_ID)
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    variants.push(id)
+    if (variants.length >= MAX_VARIANTS) break
+  }
+  return variants
 }
 
 /** One model as `/models` publishes it, or undefined when it is not one. */
@@ -225,7 +249,13 @@ function publishedModel(raw) {
     typeof raw.providerName === "string" ? raw.providerName.trim() : undefined,
     MAX_MODEL_NAME,
   )
-  return { providerID, id, name: name ?? id, providerName: providerName ?? providerID }
+  return {
+    providerID,
+    id,
+    name: name ?? id,
+    providerName: providerName ?? providerID,
+    variants: publishedVariants(raw.variants),
+  }
 }
 
 /** The published model list, bounded and deduplicated by identity. */

@@ -339,12 +339,14 @@ export interface StudioModelOffer {
   name: string
   /** The provider's own name, for the line under the model. */
   providerName: string
+  /** The effort levels (variant ids) this model offers, in catalogue order. */
+  variants: string[]
 }
 
 /** What `/models` publishes: the starred models, and the app's own default. */
 export interface StudioModelList {
   favorites: StudioModelOffer[]
-  default: ModelRef | null
+  default: StudioModelOffer | null
 }
 
 /** Handoffs from the loopback endpoint, relayed by the main process. */

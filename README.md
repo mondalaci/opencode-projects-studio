@@ -111,21 +111,24 @@ reorganises it around projects instead of conversations:
   (`{directory, text, files:[{mime, name, dataUrl, mention}], model?, background?}`)
   also carries pictures, each anchored into the text by its mention, so a
   launcher can hand over a prompt with images between its words. `model` names
-  what the conversation runs on, as `{providerID, id}`; left out, it starts on
+  what the conversation runs on, as `{providerID, id, variant?}`, where
+  `variant` is the reasoning effort that model offers; left out, it starts on
   the app's default model, and a model this catalogue no longer offers is
-  dropped in favour of that default. `background: true` (or `?background=1`)
+  dropped in favour of that default (as is a variant the model does not still
+  offer). `background: true` (or `?background=1`)
   delivers the same prompt without raising the window or moving the studio: the
   new conversation starts and turns up in the sidebar, while the project and
   conversation on screen stay put. That is what x11launch's Ctrl+Enter uses; its
   Enter takes the screen. The reply `202` means the request was taken, not that
   the turn has finished.
 - **Offering its models** — the same endpoint answers `GET /models` with the
-  models starred in the picker (each with the catalogue's name and its
-  provider's), plus the model a new conversation starts on. The starred list is
-  kept in the window's `localStorage`, so the window publishes it whenever it
-  changes and the endpoint only holds the newest copy; before the first push it
-  answers with an empty list. A launcher uses this to offer a model tag, then
-  names the chosen model in the handoff.
+  models starred in the picker (each with the catalogue's name, its provider's
+  and the `variants` effort levels it offers), plus the model a new conversation
+  starts on in the same shape. The starred list is kept in the window's
+  `localStorage`, so the window publishes it whenever it changes and the
+  endpoint only holds the newest copy; before the first push it answers with an
+  empty list. A launcher uses this to offer model and effort tags, then names
+  the chosen model — and effort, as `model.variant` — in the handoff.
 - **Jumping to a conversation** — the Cinnamon panel's agent tiles open their
   conversation here: a `GET /focus?session=<id>` to the same endpoint raises the
   window and opens that conversation, the path a notification click takes. When

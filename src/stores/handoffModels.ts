@@ -21,6 +21,23 @@ export function useHandoffModels() {
   const server = useServer()
   const { keys } = useStarredModels()
 
+  /** The effort levels (variant ids) a catalogue model offers. */
+  function variantsOf(info: { variants?: { id: string }[] } | undefined): string[] {
+    const out: string[] = []
+    for (const variant of info?.variants ?? []) {
+      const id = typeof variant?.id === "string" ? variant.id.trim() : ""
+      if (id && !out.includes(id)) out.push(id)
+    }
+    return out
+  }
+
+  function findModel(providerID: string, id: string) {
+    return server.models.value.find(
+      (model) =>
+        model.providerID === providerID && (model.id === id || model.modelID === id),
+    )
+  }
+
   /**
    * The starred models this server offers, in the order they were starred.
    *
@@ -41,16 +58,37 @@ export function useHandoffModels() {
         id: info.id,
         name: info.name || info.id,
         providerName: provider?.providerName || info.providerID,
+        variants: variantsOf(info),
       })
     }
     return out
+  })
+
+  /**
+   * The model a new conversation starts on, in the same offer shape so a
+   * launcher can offer its effort levels when no model tag is set.
+   */
+  const defaultOffer = computed<StudioModelOffer | null>(() => {
+    const ref_ = server.defaultModel.value
+    if (!ref_) return null
+    const info = findModel(ref_.providerID, ref_.id)
+    const provider = server.providerGroups.value.find(
+      (group) => group.providerID === (info?.providerID ?? ref_.providerID),
+    )
+    return {
+      providerID: ref_.providerID,
+      id: ref_.id,
+      name: info?.name || info?.id || ref_.id,
+      providerName: provider?.providerName || info?.providerID || ref_.providerID,
+      variants: variantsOf(info),
+    }
   })
 
   const list = computed<StudioModelList>(() => ({
     favorites: favorites.value,
     // `null` while nothing is pinned: a new conversation then follows the
     // server's own choice, and the launcher says so rather than naming a model.
-    default: server.defaultModel.value,
+    default: defaultOffer.value,
   }))
 
   watch(
