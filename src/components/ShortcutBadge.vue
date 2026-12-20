@@ -26,12 +26,16 @@ const props = defineProps<{
    *   flow, so holding a modifier never moves the layout, and sitting under the
    *   label keeps the label readable;
    * - `after` sits just to the right of a label, in a header row with free space
-   *   beside it, so the badge never covers the row underneath.
+   *   beside it, so the badge never covers the row underneath;
+   * - `inline` sits in the flow of a flex row, for key hints inside buttons and
+   *   beside a question's title.
    */
-  placement?: "corner" | "inside" | "below" | "after"
+  placement?: "corner" | "inside" | "below" | "after" | "inline"
+  /** Keep the badge on screen instead of revealing it only while a modifier is held. */
+  always?: boolean
 }>()
 
-const visible = computed(() => heldModifier.value !== null)
+const visible = computed(() => props.always || heldModifier.value !== null)
 const prefix = computed(() => (props.modifier === "alt" ? "Alt" : "Ctrl"))
 </script>
 
@@ -78,8 +82,8 @@ const prefix = computed(() => (props.modifier === "alt" ? "Alt" : "Ctrl"))
 /* The modifier reads as a quieter part of the badge than the key itself, and is
    tighter than the key so a prefixed badge still fits beside a small control. */
 .modifier {
-  color: var(--text-faint);
+  color: inherit;
   margin-right: 3px;
-  font-size: 9px;
+  font-size: 10px;
 }
 </style>

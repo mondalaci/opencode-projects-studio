@@ -1,4 +1,4 @@
-import type { FormDetail, FormField } from "@/api/types"
+import type { FormDetail, FormField, FormOption } from "@/api/types"
 
 /**
  * Helpers shared by the question card and the composer.
@@ -11,6 +11,42 @@ import type { FormDetail, FormField } from "@/api/types"
 /** The fields a person actually sees; hidden ones only contribute their default. */
 export function visibleFields(form: FormDetail): FormField[] {
   return form.fields.filter((field) => !field.hidden)
+}
+
+/** Labels that read as the affirmative answer, for Ctrl+Y. */
+const AFFIRMATIVE_OPTION = /^(yes|ok|okay|confirm|proceed|allow|continue|submit|accept|approve)\b/i
+
+/**
+ * What Ctrl+Y means for a list of options.
+ *
+ * A label that plainly says Yes / Proceed / Confirm wins wherever it sits;
+ * failing that, the first option is the affirmative one, as a Yes/No pair
+ * draws Yes first.
+ */
+export function yesOptionIndex(options: FormOption[]): number | null {
+  if (options.length === 0) return null
+  const match = options.findIndex(
+    (option) => AFFIRMATIVE_OPTION.test(option.label.trim()) || AFFIRMATIVE_OPTION.test(option.value.trim()),
+  )
+  return match >= 0 ? match : 0
+}
+
+/** Labels that read as the negative answer, for Ctrl+N. */
+const NEGATIVE_OPTION = /^(no|cancel|abort|decline|deny|reject|skip|stop|dismiss|close)\b/i
+
+/**
+ * What Ctrl+N means for a list of options.
+ *
+ * A label that plainly says No / Cancel / Deny wins wherever it sits; failing
+ * that, a list of two or more ends on its negative choice, as forms do.
+ */
+export function noOptionIndex(options: FormOption[]): number | null {
+  if (options.length === 0) return null
+  const match = options.findIndex(
+    (option) => NEGATIVE_OPTION.test(option.label.trim()) || NEGATIVE_OPTION.test(option.value.trim()),
+  )
+  if (match >= 0) return match
+  return options.length > 1 ? options.length - 1 : null
 }
 
 /** The value a field starts from when nothing has been picked or typed. */

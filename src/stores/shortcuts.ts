@@ -110,6 +110,12 @@ export const shortcutKeys = {
   promptDown: "ArrowDown",
 } as const
 
+/** The two answer chords shared by the question dock and modal confirmations. */
+export const answerKeys = {
+  yes: "KeyY",
+  no: "KeyN",
+} as const
+
 /**
  * Pronunciation widgets are independent Vue apps (one per code block), so the
  * shortcut cannot be dispatched through a single component the way the

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, watch } from "vue"
+import ShortcutBadge from "./ShortcutBadge.vue"
 import Spinner from "./Spinner.vue"
+import { answerKeys } from "@/stores/shortcuts"
 
 /**
  * A small modal confirmation, for an action that cannot be undone.
@@ -40,7 +42,18 @@ watch(
 onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
 
 function onKeydown(event: KeyboardEvent) {
-  if (event.key === "Escape" && !props.busy) {
+  if (event.defaultPrevented || event.isComposing || event.repeat || props.busy) return
+  if (event.key === "Escape") {
+    event.preventDefault()
+    emit("cancel")
+    return
+  }
+  const ctrl = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
+  if (!ctrl) return
+  if (event.code === answerKeys.yes) {
+    event.preventDefault()
+    emit("confirm")
+  } else if (event.code === answerKeys.no) {
     event.preventDefault()
     emit("cancel")
   }
@@ -54,7 +67,12 @@ function onKeydown(event: KeyboardEvent) {
       <p class="message">{{ message }}</p>
       <p v-if="error" class="error">{{ error }}</p>
       <div class="actions">
-        <button type="button" class="ghost" :disabled="busy" @click="emit('cancel')">Cancel</button>
+        <button type="button" class="ghost" :disabled="busy" @click="emit('cancel')">
+          <span>Cancel</span>
+          <span class="keys">
+            <ShortcutBadge always placement="inline" modifier="ctrl" key-label="N" />
+          </span>
+        </button>
         <button
           ref="confirmEl"
           type="button"
@@ -65,6 +83,9 @@ function onKeydown(event: KeyboardEvent) {
         >
           <Spinner v-if="busy" :size="12" />
           <template v-else>{{ confirmLabel ?? "Confirm" }}</template>
+          <span class="keys">
+            <ShortcutBadge always placement="inline" modifier="ctrl" key-label="Y" />
+          </span>
         </button>
       </div>
     </div>
@@ -120,10 +141,16 @@ function onKeydown(event: KeyboardEvent) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 5px;
   min-width: 72px;
   padding: 5px 12px;
   border-radius: var(--radius-sm);
   font-size: 12.5px;
+}
+.keys {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
 }
 .ghost {
   border: 1px solid var(--border);

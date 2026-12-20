@@ -762,6 +762,10 @@ browser's plain title box.
 | `Ctrl`+`T` | Open a new blank tab in the system browser and bring it to the front |
 | `Ctrl`+`↑` / `Ctrl`+`↓` | Switch to the previous / next conversation in the open project |
 | `Ctrl`+`PageUp` / `Ctrl`+`PageDown` | Switch to the previous / next conversation in the all-projects list |
+| `Ctrl`+`Y` / `Ctrl`+`N` | Yes / No on a pending yes/no question (boolean or two options), permission, or confirmation |
+| `Alt`+`1`…`9` | Pick option 1–9 of the active question (permission: Allow once / Always allow / Deny) |
+| `Ctrl`+`1`…`9` | Pick question 1–9 in a multi-question form, or option 1–9 when it has one question |
+| `Ctrl`+`Enter` | Submit a question with multiple-choice or browser-step fields |
 | `Alt`+`P` | Open the searchable project switcher (as `Ctrl`+`R` does) |
 | `Alt`+`A` | Jump to the first conversation that needs you (blocked or unread finish) |
 | `Alt`+`S` | Focus the all-projects chat list (arrow keys + `Enter`) |
@@ -801,6 +805,16 @@ twin of `Ctrl`+`↑` / `Ctrl`+`↓`, one list higher up.
 `Alt`+`A` jumps straight to the topmost conversation that wants a human — a red
 (blocked) or green (unread finish) row of the all-projects list. Opening it
 acknowledges it, so pressing the key again moves on to the next one.
+
+The question dock answers from anywhere, including while the composer holds the
+keyboard: `Ctrl`+`Y` / `Ctrl`+`N` answer a yes/no question — a boolean, or a
+single choice between two options — and `Alt`+`1`…`9` picks the numbered
+option of a question with three or more options (or a multiselect). In a form
+with several questions `Ctrl`+`1`…`9`
+selects which one the digits act on, and `Ctrl`+`Enter` submits a multiselect
+form. `Alt`+`1`…`3` answer permission cards, and `Ctrl`+`Y` / `Ctrl`+`N` confirm
+or cancel the modal confirmation dialogs. The applicable key badges stay visible
+on the cards and dialogs.
 
 ## Reading a diff
 
