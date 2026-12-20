@@ -222,7 +222,7 @@ function applyToggleWindowShortcut() {
   if (!accelerator) return { ok: true }
   try {
     if (!globalShortcut.register(accelerator, toggleStudioWindow)) {
-      toggleShortcutError = `Could not register ${accelerator}. It may already be in use by another application.`
+      toggleShortcutError = `Could not register ${accelerator}. It may already be in use by another application, or not available in the current keyboard layout.`
       console.warn(`[main] ${toggleShortcutError}`)
       return { ok: false, error: toggleShortcutError }
     }
