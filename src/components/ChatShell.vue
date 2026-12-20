@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
-import { X, ArrowDownToLine, CircleAlert, Check, Hash, Moon, MessageSquareText, Rows3, Sun } from "lucide-vue-next"
+import { X, ArrowDownToLine, CircleAlert, Check, Hash, Moon, MessageSquareText, Rows3, Settings, Sun } from "lucide-vue-next"
 import { desktopBridge } from "@/api/desktop"
 import type { AssistantMessage } from "@/api/types"
 import Sidebar from "./Sidebar.vue"
@@ -16,6 +16,7 @@ import FileViewer from "./FileViewer.vue"
 import FindBar from "./FindBar.vue"
 import ImageLightbox from "./ImageLightbox.vue"
 import NotificationMenu from "./NotificationMenu.vue"
+import SettingsDialog from "./SettingsDialog.vue"
 import ShortcutBadge from "./ShortcutBadge.vue"
 import AppTooltip from "./AppTooltip.vue"
 import { useApp } from "@/stores/app"
@@ -64,6 +65,9 @@ watch(
   // gone, and a request made before that would not reach it.
   { flush: "post" },
 )
+
+/** Settings dialog, opened from the gear in the top bar. */
+const settingsOpen = ref(false)
 
 /** Briefly confirm that the session id reached the clipboard. */
 const sessionCopied = ref(false)
@@ -522,6 +526,11 @@ onBeforeUnmount(() => {
             @toggle="attention.toggleMute()"
             @test="attention.testSound()"
           />
+          <AppTooltip label="Settings">
+            <button class="app-btn" aria-label="Settings" @click="settingsOpen = true">
+              <Settings :size="16" />
+            </button>
+          </AppTooltip>
           <AppTooltip :label="current ? 'Copy session id' : 'No conversation open'" :hint="current?.id">
             <button
               class="app-btn"
@@ -587,6 +596,7 @@ onBeforeUnmount(() => {
 
     <McpDialog />
     <IntegrationsDialog ref="integrationsDialog" />
+    <SettingsDialog :open="settingsOpen" @close="settingsOpen = false" />
   </div>
 </template>
 

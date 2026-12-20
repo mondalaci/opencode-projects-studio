@@ -12,9 +12,9 @@ import {
 /**
  * Notifications: mute, and a way to check the chime.
  *
- * The tray's menu used to own these; with the tray gone they sit in the window's
- * own top bar. The bell states the current setting at a glance, and the menu
- * carries the two actions that need one.
+ * These sit in the window's own top bar rather than in the tray menu, which is
+ * only a window Show/Hide and Quit surface. The bell states the current setting
+ * at a glance, and the menu carries the two actions that need one.
  */
 defineProps<{ muted: boolean }>()
 defineEmits<{ toggle: []; test: [] }>()

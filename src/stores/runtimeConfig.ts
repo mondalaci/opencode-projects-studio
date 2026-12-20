@@ -38,6 +38,12 @@ export interface RuntimeConfig {
    * lists show them only while that project is the open one.
    */
   privateProjects?: ProjectPatterns
+  /**
+   * Optional Electron accelerator for a global shortcut that hides/reveals the
+   * studio window. The main process registers and watches it; the renderer
+   * only carries the field for completeness.
+   */
+  toggleWindowShortcut?: string
 }
 
 const CONFIG_URL = `${import.meta.env.BASE_URL}opencode-projects-studio.json`
@@ -123,6 +129,8 @@ function normalizeConfig(data: unknown): RuntimeConfig {
     const list = raw.filter((entry): entry is string => typeof entry === "string" && entry !== "")
     if (list.length) config[key] = list
   }
+  const shortcut = (data as Record<string, unknown>).toggleWindowShortcut
+  if (typeof shortcut === "string" && shortcut.trim() !== "") config.toggleWindowShortcut = shortcut.trim()
   return config
 }
 

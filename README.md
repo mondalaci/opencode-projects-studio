@@ -99,10 +99,12 @@ reorganises it around projects instead of conversations:
   tool calls fold behind one line naming what they hold — all but the step the
   turn has not written over yet — and the prompts and answers read as one piece.
   The line opens the turn again, in the order it happened.
-- **Attention, not a tray** — the app decides when to interrupt you: a chime,
+- **Attention and tray** — the app decides when to interrupt you: a chime,
   and a desktop notification when the window is not in front. A bell in the top
   bar mutes them and can play the chime once; clicking a notification opens the
-  conversation it named.
+  conversation it named. A tray icon carries the app's plain mark with a
+  Show/Hide Studio action and Quit, so a window hidden by the shortcut stays one
+  click away.
 - **Launcher handoff** — a local caller can start a conversation without
   touching the app: a `POST /handoff` to the loopback endpoint (on `45998`)
   brings the window forward, switches to that
@@ -200,7 +202,8 @@ cp public/opencode-projects-studio.example.json public/opencode-projects-studio.
 ```json
 {
   "hideProjects": ["chats", "vocab"],
-  "privateProjects": ["private-chats"]
+  "privateProjects": ["private-chats"],
+  "toggleWindowShortcut": "CommandOrControl+Shift+Space"
 }
 ```
 
@@ -212,6 +215,24 @@ project's folder name (when it has no `/`) or its absolute canonical directory
 (when it does); `*` matches any run of characters except `/`, and `**` matches
 any run including `/`. Hidden and private projects still exist on the server —
 the lists only change what this app shows — and matching is case-sensitive.
+
+The tray icon carries the same **Show Studio** / **Hide Studio** action (its
+menu on Linux, a click where the platform delivers click events), plus **Quit
+OpenCode Projects Studio**. Its menu label follows whether the studio window is
+in front. On Linux/X11, switching workspace while the studio window is visible
+also hides it, so it does not follow you to the next workspace; the shortcut or
+tray brings it back.
+
+`toggleWindowShortcut` is an optional global keyboard shortcut in Electron
+accelerator syntax (for example `CommandOrControl+Shift+Space` or
+`Ctrl+Alt+Space`) that hides and reveals the studio window even while another
+application is focused. When the window is in front the shortcut hides it;
+otherwise it shows, restores and focuses the window. It is registered by the
+desktop app's main process, takes effect without a restart when the file is
+edited, and is absent when the key is omitted or empty; a browser has no global
+shortcut to register. The gear in the window's top bar opens **Settings**, where
+the shortcut is recorded by pressing the chord (or cleared), and a key the
+system refuses is rolled back rather than saved.
 
 The sidebar's **Hide project** action appends a project's canonical directory to
 this list, and **Unhide project** removes whichever entries match it. **Mark
@@ -345,13 +366,17 @@ electron/
   main.cjs           Main process: window, IPC registration, capture helper,
                      native folder picker
   preload.cjs        contextBridge surface exposed as window.opencodeDesktop
+  tray.cjs           System tray icon, Show/Hide Studio and Quit menu
+  workspace.cjs      Linux/X11 workspace watcher (hides a visible studio on switch)
+  notifications.cjs  Desktop notification popup and click-to-focus
   git.cjs            Git plumbing: repo detection, status, sub-repositories,
                      diff, stage/unstage
   files.cjs          Workspace file listing for quick open, and reading the file a
                      reply links to (which may sit outside the project)
   opencode-db.cjs    Project deletion, straight in opencode's own SQLite database
   runtime-config.cjs Read/write of opencode-projects-studio.json (hideProjects,
-                     privateProjects) and the project-pattern matcher
+                     privateProjects, toggleWindowShortcut) and the
+                     project-pattern matcher
   static-server.cjs  Loopback static server for the production build, which
                      also forwards /photos-api and /search-api
   search-host.cjs    The search service's own process, forked by main
@@ -364,6 +389,7 @@ build/
                      letters over the folder, composed from the two sources
   icon.png           512×512 app icon, resized from icon-source.png — the file
                      the window and the tab use
+  tray.png           64×64 tray icon, the same mark at panel size
 public/
   icon.png           the same 512px icon, for the tab favicon (written by
                      `npm run icon`; the tab cannot reach outside the web root)
@@ -396,6 +422,7 @@ src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
     ProjectMenu.vue       Hide / unhide / delete actions of one project
     ConversationMenu.vue  Rename / delete actions of one conversation row
     ConfirmDialog.vue     Modal confirmation before a project or conversation is deleted
+    SettingsDialog.vue    Settings dialog: record or clear the global toggle-window shortcut
     SourceControl.vue     Right-hand source-control panel (flat, full paths)
     DiffViewer.vue        Split/unified diff view
     FileViewer.vue        Read-only file view (markdown as a document, media as a player)
@@ -423,10 +450,10 @@ master is the file to edit — nothing generates it.
 Everywhere the app shows its logo it shows that same file. The instance picker
 imports `build/icon.png` directly, the tab loads `public/icon.png`
 (the copy `npm run icon` writes, since a page cannot reach outside the web root),
-and the busy-tab spinner in
+the tray starts from `build/tray.png`, and the busy-tab spinner in
 `src/stores/favicon.ts` draws the icon under its arc. There is no second drawing of
 the mark to keep in step: edit `build/icon-source.png`, run `npm run icon`, and the
-window, the dock, the picker and the tab all follow. The sidebar carries
+window, the dock, the tray, the picker and the tab all follow. The sidebar carries
 no copy of it — its top row belongs to the chat lists.
 
 To regenerate the PNGs (needs ImageMagick on `PATH`):
@@ -514,8 +541,9 @@ Two consequences of dropping the frame are handled explicitly:
 ## Conversation state and attention
 
 The rollup decides when the app interrupts you: a chime, and — when the window
-is not in front — a desktop notification. There is no tray icon and no badge.
-It rolls up in two steps:
+is not in front — a desktop notification. The tray icon is only the app's plain
+mark with Show/Hide Studio and Quit; conversation state lives in the window and
+the notification policy, and there is no badge. It rolls up in two steps:
 
 1. **Conversation** — from the `session.*` events (`session.execution.*`,
    `session.status`, `session.idle`) and the server's global pending lists.

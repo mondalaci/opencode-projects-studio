@@ -225,6 +225,27 @@ function keepStreamed(local: AssistantMessage, fetched: AssistantMessage): Assis
 }
 
 /**
+ * Structural equality for plain message data, treating a key set to `undefined`
+ * as absent so a cleared optional field compares equal to a bare server record.
+ */
+function sameMessageData(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((value, index) => sameMessageData(value, b[index]))
+  }
+  const left = a as Record<string, unknown>
+  const right = b as Record<string, unknown>
+  const leftKeys = Object.keys(left).filter((key) => left[key] !== undefined)
+  const rightKeys = Object.keys(right).filter((key) => right[key] !== undefined)
+  if (leftKeys.length !== rightKeys.length) return false
+  return leftKeys.every(
+    (key) => Object.prototype.hasOwnProperty.call(right, key) && sameMessageData(left[key], right[key]),
+  )
+}
+
+/**
  * Fold a freshly fetched page into the loaded conversation.
  *
  * The list is the whole conversation, oldest first, and the server's copy is
@@ -233,6 +254,12 @@ function keepStreamed(local: AssistantMessage, fetched: AssistantMessage): Assis
  * just sent is swapped for the real record: the prompt response hands back the
  * id it was given. Older messages that are already loaded are left alone.
  *
+ * A message whose fetched copy is structurally identical keeps the object it
+ * already had, and when nothing in the list moved the whole list is returned
+ * untouched. Focus reconciliation runs whenever the window comes back — after
+ * the shortcut reveals it, for one — and replacing every row with a fresh JSON
+ * copy there makes the thread repaint for no visible change.
+ *
  * The one exception is the message a turn is still writing: the server has not
  * persisted its in-flight part yet, so replacing it would erase the thinking or
  * the reply the reader is watching. Those two copies are merged instead, and the
@@ -240,12 +267,16 @@ function keepStreamed(local: AssistantMessage, fetched: AssistantMessage): Assis
  * extending the same blocks (see `keepStreamed`).
  */
 function mergeMessages(current: SessionMessage[], fetched: SessionMessage[]): SessionMessage[] {
-  if (!fetched.length) return current
+  if (!fetched.length) {
+    if (!current.some((message) => message.id.startsWith("local-"))) return current
+    return current.filter((message) => !message.id.startsWith("local-"))
+  }
   const byID = new Map(current.map((message) => [message.id, message]))
   for (const message of fetched) {
     const local = byID.get(message.id)
-    const merged: SessionMessage =
+    const candidate: SessionMessage =
       isStreaming(local) && isStreaming(message) ? { ...message, content: keepStreamed(local, message) } : message
+    const merged = local && sameMessageData(local, candidate) ? local : candidate
     byID.set(message.id, merged)
     // A message the turn is still writing takes deltas from here on, whether or
     // not this view had a copy of it before.
@@ -254,7 +285,11 @@ function mergeMessages(current: SessionMessage[], fetched: SessionMessage[]): Se
   // A placeholder is only ever standing in for a message the server has already
   // accepted, so once a page has arrived it has nothing left to do.
   for (const message of current) if (message.id.startsWith("local-")) byID.delete(message.id)
-  return [...byID.values()].sort((a, b) => (a.time?.created ?? 0) - (b.time?.created ?? 0))
+  const next = [...byID.values()].sort((a, b) => (a.time?.created ?? 0) - (b.time?.created ?? 0))
+  // When the order and every object are unchanged, keep the old array reference:
+  // Vue then has nothing to patch at all.
+  if (next.length === current.length && next.every((message, index) => message === current[index])) return current
+  return next
 }
 
 /**
@@ -505,9 +540,10 @@ export function useChat() {
       // outright would discard every page but this one. The message the turn is
       // still writing is merged rather than replaced, and `mergeMessages` leaves
       // its ordinals pointing at the blocks it kept.
-      messages.value = mergeMessages(messages.value, list)
+      const merged = mergeMessages(messages.value, list)
+      if (merged !== messages.value) messages.value = merged
       clearFailedIdleBanner()
-      forms.value = formList
+      if (!sameMessageData(forms.value, formList)) forms.value = formList
       // The stream reports changes only, so a turn whose terminal event was lost
       // — a gap in the SSE connection, a dropped frame — would stay busy for as
       // long as the view is open. The server is authoritative, so settle it here.
@@ -803,9 +839,11 @@ export function useChat() {
           ? "The turn was interrupted before this tool reported a result."
           : "The turn ended before this tool reported a result.",
     }
+    let unfinishedTool = false
     const content = message.content.map((block): AssistantBlock => {
       if (block.type !== "tool") return block
       if (block.state.status !== "streaming" && block.state.status !== "running") return block
+      unfinishedTool = true
       const input = block.state.status === "running" ? block.state.input : {}
       return {
         ...block,
@@ -814,18 +852,20 @@ export function useChat() {
       }
     })
     const time = message.time
-    messages.value = messages.value.map((item, index) =>
-      index === at
-        ? {
-            ...message,
-            content,
-            time: time ? { ...time, completed: time.completed ?? Date.now() } : time,
-            // A retry note only describes a turn that is still waiting to try
-            // again; the server's own client clears it the same way.
-            retry: undefined,
-          }
-        : item,
-    )
+    const needsCompletion = time !== undefined && time.completed === undefined
+    // A retry note only describes a turn that is still waiting to try again;
+    // the server's own client clears it the same way.
+    const needsRetryClear = message.retry !== undefined
+    // A settled conversation has nothing to fix: returning without touching the
+    // list keeps focus reconciliation from repainting the last reply.
+    if (!unfinishedTool && !needsCompletion && !needsRetryClear) return
+    const { retry: _retry, ...rest } = message
+    const settled: AssistantMessage = {
+      ...rest,
+      content,
+      time: time ? { ...time, completed: time.completed ?? Date.now() } : time,
+    }
+    messages.value = messages.value.map((item, index) => (index === at ? settled : item))
   }
 
   /** The newest message's id, or null in an empty conversation. */
@@ -866,7 +906,7 @@ export function useChat() {
 
   function completeTurn(outcome: "succeeded" | "failed" | "interrupted") {
     endedTurns++
-    status.value = { type: "idle" }
+    if (status.value.type !== "idle") status.value = { type: "idle" }
     settleUnfinishedTools(outcome)
   }
 

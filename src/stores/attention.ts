@@ -9,7 +9,8 @@ import { QUESTION_REASON, shouldAnnounce, type ConversationState } from "@/utils
 /**
  * Attention: the chime and the desktop notification.
  *
- * There is no tray and no badge. The renderer holds the session state, so it is
+ * There is no badge and the tray carries no conversation state. The renderer
+ * holds the session state, so it is
  * the one that can tell a conversation has started waiting for a human; when
  * that happens while the window is unfocused it plays a chime and asks the main
  * process for a native popup. Clicking the popup comes back as "focus this

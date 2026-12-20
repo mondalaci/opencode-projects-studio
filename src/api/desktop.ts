@@ -170,8 +170,9 @@ export interface FilePreviewResult {
 /**
  * Desktop attention: the popup for a conversation that wants a human.
  *
- * There is no tray or badge — the notification is the only native surface, and
- * clicking it brings the conversation it names back.
+ * There is no badge — the notification is the attention surface, and clicking
+ * it brings the conversation it names back. The tray only shows/hides the
+ * window and quits.
  */
 export interface DesktopAttentionApi {
   /**
@@ -241,6 +242,10 @@ export interface DesktopConfigApi {
   privateProjects(): Promise<string[]>
   /** Replace `privateProjects`, keeping every other key in the file. */
   setPrivateProjects(patterns: string[]): Promise<ConfigWriteResult>
+  /** The global toggle-window accelerator as stored, or `""`. */
+  toggleWindowShortcut(): Promise<string>
+  /** Replace `toggleWindowShortcut` and register it; a refused key is rolled back. */
+  setToggleWindowShortcut(accelerator: string): Promise<ConfigWriteResult>
 }
 
 /**

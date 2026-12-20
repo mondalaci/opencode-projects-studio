@@ -11,6 +11,9 @@
  * stronger claim: the conversation-search service (and the read-session helper)
  * leave those projects out of every search and listing that is not scoped to
  * the project itself. Both are pattern lists with the same syntax.
+ *
+ * `toggleWindowShortcut` is an optional Electron accelerator that registers a
+ * global shortcut to hide or reveal the studio window in the main process.
  */
 const fs = require("node:fs")
 const path = require("node:path")
@@ -94,6 +97,12 @@ function privateProjects(file) {
   return normalizePatterns(read(file).privateProjects)
 }
 
+/** The optional global toggle-window accelerator as stored, or `""`. */
+function toggleWindowShortcut(file) {
+  const value = read(file).toggleWindowShortcut
+  return typeof value === "string" ? value.trim() : ""
+}
+
 /** Replace one project list, keeping every other key in the file. */
 function setList(file, key, patterns) {
   const list = normalizePatterns(patterns)
@@ -125,6 +134,22 @@ function setPrivateProjects(file, patterns) {
   return setList(file, "privateProjects", patterns)
 }
 
+/** Replace `toggleWindowShortcut`, keeping every other key in the file. */
+function setToggleWindowShortcut(file, accelerator) {
+  const value = typeof accelerator === "string" ? accelerator.trim() : ""
+  try {
+    const config = { ...read(file) }
+    if (value) config.toggleWindowShortcut = value
+    else delete config.toggleWindowShortcut
+
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`)
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: error?.message ?? String(error) }
+  }
+}
+
 module.exports = {
   read,
   normalizeDirectory,
@@ -133,4 +158,6 @@ module.exports = {
   setHiddenProjects,
   privateProjects,
   setPrivateProjects,
+  toggleWindowShortcut,
+  setToggleWindowShortcut,
 }

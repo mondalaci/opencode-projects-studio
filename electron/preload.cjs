@@ -58,6 +58,8 @@ const configApi = {
   setHiddenProjects: (patterns) => ipcRenderer.invoke("config:set-hidden-projects", patterns),
   privateProjects: () => ipcRenderer.invoke("config:private-projects"),
   setPrivateProjects: (patterns) => ipcRenderer.invoke("config:set-private-projects", patterns),
+  toggleWindowShortcut: () => ipcRenderer.invoke("config:toggle-window-shortcut"),
+  setToggleWindowShortcut: (accelerator) => ipcRenderer.invoke("config:set-toggle-window-shortcut", accelerator),
 }
 
 /**

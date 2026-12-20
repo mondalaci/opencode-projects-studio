@@ -16,6 +16,8 @@ const files = require("./files.cjs")
 const opencodeDb = require("./opencode-db.cjs")
 const runtimeConfig = require("./runtime-config.cjs")
 const { createNotifier, raiseWindow } = require("./notifications.cjs")
+const { createAppTray } = require("./tray.cjs")
+const { watchWorkspaceChanges } = require("./workspace.cjs")
 const { startStaticServer } = require("./static-server.cjs")
 const { createStatusServer, isSessionID } = require("./status-server.cjs")
 const photosBroker = require("./photos-broker.cjs")
@@ -31,8 +33,19 @@ if (!electron?.app) {
   process.exit(1)
 }
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, screen, shell, utilityProcess } =
-  electron
+const {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  powerMonitor,
+  screen,
+  shell,
+  utilityProcess,
+} = electron
 
 /**
  * Where the conversation-search service listens. It runs in its own process
@@ -50,6 +63,11 @@ const DIST = path.join(ROOT, "dist")
 const CONFIG_FILE = path.join(ROOT, "public", "opencode-projects-studio.json")
 /** The app icon: the "OCP studio" lockup, cut from build/icon-source.png. */
 const ICON = path.join(ROOT, "build", "icon.png")
+/**
+ * Tray-sized version of the mark. Linux panels expect roughly 16-24px and
+ * Cinnamon's tray applet shows nothing at all for a full-size window icon.
+ */
+const TRAY_ICON = path.join(ROOT, "build", "tray.png")
 const DEV_URL = process.env.KPS_DEV_URL || ""
 /** Optional path: render a screenshot of the first window and exit. */
 const CAPTURE_PATH = process.env.KPS_CAPTURE || ""
@@ -67,8 +85,13 @@ const BACKGROUND = "#1e1e1e"
 const DEFAULT_WIDTH = 1480
 const DEFAULT_HEIGHT = 940
 
-/** The desktop notifier, once the app is ready. */
+/** The desktop notifier and tray icon, once the app is ready. */
 let notifier = null
+let tray = null
+/** Stop function for the Linux/X11 workspace watcher, once it is running. */
+let stopWorkspaceWatch = null
+/** The renderer URL, so the tray can recreate a closed window on macOS. */
+let appUrl = ""
 
 /** The conversation-search service's process, once it has been forked. */
 let searchHost = null
@@ -76,6 +99,17 @@ let searchHost = null
 let searchRetry = null
 /** Set on quit, so a dying host is not mistaken for a crash worth restarting. */
 let searchQuitting = false
+
+/**
+ * The configured global shortcut that toggles the studio window. The runtime
+ * config is polled so a hand edit takes effect without restarting the app; both
+ * strings are kept apart so a failed registration is not retried every poll.
+ */
+const TOGGLE_SHORTCUT_POLL_MS = 1000
+let configuredToggleShortcut = ""
+let registeredToggleShortcut = ""
+let toggleShortcutError = ""
+const onToggleShortcutConfigChange = () => applyToggleWindowShortcut()
 
 /**
  * The endpoint the web chat app reports to (and the launcher hands new
@@ -123,6 +157,107 @@ function handOff(request) {
     window.focus()
   }
   window.webContents.send("studio:handoff", request)
+}
+
+/**
+ * Toggle the studio window from the configured global shortcut.
+ *
+ * When the window is already in front, the shortcut hides it; from any other
+ * state — hidden, minimised, or visible behind another application — it brings
+ * the window forward. The handler resolves the window each time, so a window
+ * re-created on macOS keeps working without re-registering the shortcut.
+ */
+function toggleStudioWindow() {
+  const [window] = BrowserWindow.getAllWindows()
+  if (!window || window.isDestroyed()) {
+    if (appUrl) createWindow(appUrl)
+    return
+  }
+  // Each state takes one native action: `show()` already focuses and
+  // `restore()` returns a minimised window to the front, so calling `focus()`
+  // again afterwards only makes the window manager activate the same window
+  // twice and adds a visible repaint to every reveal.
+  if (window.isMinimized()) {
+    window.restore()
+  } else if (!window.isVisible()) {
+    window.show()
+  } else if (window.isFocused()) {
+    window.hide()
+  } else {
+    window.focus()
+  }
+  tray?.refresh()
+}
+
+/**
+ * Switching workspace hides a visible studio window, so it does not follow the
+ * reader to another workspace; the shortcut or tray brings it back. A window
+ * that is already hidden or minimised is left alone.
+ */
+function hideStudioOnWorkspaceChange() {
+  const [window] = BrowserWindow.getAllWindows()
+  if (!window || window.isDestroyed()) return
+  if (!window.isVisible() || window.isMinimized()) return
+  window.hide()
+  tray?.refresh()
+}
+
+/**
+ * Read `toggleWindowShortcut` from the runtime config and keep the global
+ * shortcut registered to match it. A missing key or an accelerator the system
+ * refuses leaves the app without one, with a warning naming what failed.
+ */
+function applyToggleWindowShortcut() {
+  const accelerator = runtimeConfig.toggleWindowShortcut(CONFIG_FILE)
+  if (accelerator === configuredToggleShortcut) {
+    if (!accelerator || registeredToggleShortcut === accelerator) return { ok: true }
+    return { ok: false, error: toggleShortcutError || `Could not register ${accelerator}.` }
+  }
+  configuredToggleShortcut = accelerator
+  toggleShortcutError = ""
+  if (registeredToggleShortcut) {
+    globalShortcut.unregister(registeredToggleShortcut)
+    registeredToggleShortcut = ""
+  }
+  if (!accelerator) return { ok: true }
+  try {
+    if (!globalShortcut.register(accelerator, toggleStudioWindow)) {
+      toggleShortcutError = `Could not register ${accelerator}. It may already be in use by another application.`
+      console.warn(`[main] ${toggleShortcutError}`)
+      return { ok: false, error: toggleShortcutError }
+    }
+    registeredToggleShortcut = accelerator
+    console.log(`[main] toggle-window shortcut ${accelerator}`)
+    return { ok: true }
+  } catch (error) {
+    const detail = error?.message ?? String(error)
+    toggleShortcutError = `Could not register ${accelerator}: ${detail}`
+    console.warn(`[main] ${toggleShortcutError}`)
+    return { ok: false, error: toggleShortcutError }
+  }
+}
+
+/**
+ * Write the shortcut from the settings dialog and register it immediately. A
+ * shortcut the system refuses is rolled back in the config file, so a failed
+ * attempt leaves both the file and the running app on the previous working key.
+ */
+function setToggleWindowShortcut(accelerator) {
+  const previous = runtimeConfig.toggleWindowShortcut(CONFIG_FILE)
+  const next = typeof accelerator === "string" ? accelerator.trim() : ""
+  if (next === previous) {
+    const applied = applyToggleWindowShortcut()
+    return applied.ok ? { ok: true } : { ok: false, error: applied.error }
+  }
+  const write = runtimeConfig.setToggleWindowShortcut(CONFIG_FILE, next)
+  if (!write.ok) return write
+  const applied = applyToggleWindowShortcut()
+  if (!applied.ok) {
+    runtimeConfig.setToggleWindowShortcut(CONFIG_FILE, previous)
+    applyToggleWindowShortcut()
+    return { ok: false, error: applied.error }
+  }
+  return { ok: true }
 }
 
 /**
@@ -319,6 +454,10 @@ function registerIpc() {
   ipcMain.handle("config:set-private-projects", (_event, patterns) =>
     runtimeConfig.setPrivateProjects(CONFIG_FILE, patterns),
   )
+  ipcMain.handle("config:toggle-window-shortcut", () => runtimeConfig.toggleWindowShortcut(CONFIG_FILE))
+  ipcMain.handle("config:set-toggle-window-shortcut", (_event, accelerator) =>
+    setToggleWindowShortcut(accelerator),
+  )
 
   // Deleting a project has no HTTP API, so the main process removes it from
   // opencode's own database. Local servers only: the database is on this machine.
@@ -513,6 +652,10 @@ function createWindow(url) {
       if (!window.isDestroyed()) window.webContents.send("window:maximized-changed", window.isMaximized())
     })
   }
+  // The tray menu's Show/Hide label follows the window's actual state.
+  for (const event of ["show", "hide", "focus", "blur", "minimize", "restore"]) {
+    window.on(event, () => tray?.refresh())
+  }
 
   if (CAPTURE_PATH) {
     window.webContents.once("did-finish-load", () => {
@@ -543,14 +686,13 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
 
   app.on("second-instance", () => {
     const [window] = BrowserWindow.getAllWindows()
-    if (window) {
-      if (window.isMinimized()) window.restore()
-      window.focus()
-    }
+    if (window) raiseWindow(window)
   })
 
   app.whenReady().then(async () => {
     setupMenu()
+    applyToggleWindowShortcut()
+    fs.watchFile(CONFIG_FILE, { interval: TOGGLE_SHORTCUT_POLL_MS }, onToggleShortcutConfigChange)
 
     // A long-lived AudioContext does not survive a system resume: the audio
     // device is re-enumerated underneath it, and the renderer's chime goes
@@ -653,11 +795,40 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
       console.log(`[main] opening session ${OPEN_SESSION} on the first load`)
     }
     console.log(`[main] loading ${initialUrl}`)
+    appUrl = url
 
     // macOS ignores the window `icon` option; the dock icon is set separately.
     if (process.platform === "darwin" && app.dock && ICON_IMAGE) app.dock.setIcon(ICON_IMAGE)
 
     createWindow(initialUrl)
+
+    // The tray keeps the hidden studio reachable: the same reveal/hide action
+    // as the global shortcut, plus Quit. A desktop without a tray host logs a
+    // warning and carries on without one.
+    try {
+      const base = fs.existsSync(TRAY_ICON) ? TRAY_ICON : ICON
+      tray = createAppTray({
+        iconPath: base,
+        getWindow: () => BrowserWindow.getAllWindows()[0],
+        toggle: toggleStudioWindow,
+        show: () => {
+          const [window] = BrowserWindow.getAllWindows()
+          if (window) raiseWindow(window)
+          else if (appUrl) createWindow(appUrl)
+        },
+      })
+      tray.ensure()
+      console.log(`[main] tray created from ${base}`)
+    } catch (error) {
+      console.warn("[main] tray unavailable:", error?.message ?? error)
+      tray = null
+    }
+
+    // On Linux/X11, leaving the workspace puts a visible studio away so it is
+    // not carried along; the shortcut or tray brings it back where you are.
+    stopWorkspaceWatch = watchWorkspaceChanges({
+      onChange: () => hideStudioOnWorkspaceChange(),
+    })
 
     // Notifications are the only native attention surface left: the window names
     // the conversation and the renderer decides when it is worth a popup. The
@@ -665,7 +836,9 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
     notifier = createNotifier({ getWindow: () => BrowserWindow.getAllWindows()[0] })
 
     app.on("activate", () => {
-      if (!BrowserWindow.getAllWindows().length) createWindow(url)
+      const [window] = BrowserWindow.getAllWindows()
+      if (window) raiseWindow(window)
+      else createWindow(url)
     })
   })
 
@@ -674,6 +847,13 @@ if (!app.requestSingleInstanceLock() && !CAPTURE_PATH) {
   })
 
   app.on("will-quit", () => {
+    fs.unwatchFile(CONFIG_FILE)
+    globalShortcut.unregisterAll()
+    registeredToggleShortcut = ""
+    stopWorkspaceWatch?.()
+    stopWorkspaceWatch = null
+    tray?.destroy()
+    tray = null
     notifier?.destroy()
     notifier = null
     detachStatus?.()
