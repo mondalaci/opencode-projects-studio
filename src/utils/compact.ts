@@ -8,9 +8,11 @@ import { isQuestionAnswer } from "./question"
  * A turn is everything between two prompts: the steps the model took to answer
  * the newer one. The steps that are collapsed are not lost — the summary line
  * opens them again, in the order they happened — but they are not drawn until
- * they are asked for. The exception is the step the turn is still inside: its
- * calls and thinking stay on screen until the turn writes over them, because
- * that is the work the reader is watching.
+ * they are asked for. The exception is the turn that is still running: the
+ * calls and thinking it has not written over yet stay on screen, because that
+ * is the work the reader is watching. Once a turn is over, every step it took
+ * folds away, including work that followed its last text block and a turn that
+ * never wrote a reply at all — the summary line still says what is behind it.
  */
 export interface CollapsedTurn {
   /** The prompt that opened the turn, or its first reply when it was not prompted. */
@@ -63,27 +65,33 @@ export function stepSummary(turn: CollapsedTurn): string {
  * without knowing where the turns begin. The entry's `anchor` names the one
  * message the summary line belongs before.
  *
- * A turn is collapsed only once it has produced something to read. Until then
- * there is nothing to read, and the steps are the only sign of what is happening:
- * they are drawn as usual while the turn thinks and runs its tools.
+ * A finished turn folds every step it took, even when it never wrote anything to
+ * read — a turn stopped mid-step or one whose next prompt arrived while it was
+ * still working is a summary line over its steps like any other. A running turn
+ * is the exception: until it has produced something to read, its steps are the
+ * only sign of what is happening, so they are drawn as usual.
  *
- * What folds is the steps the turn has written over, not the whole turn: a
- * text block is the line drawn under the work that produced it, so the steps
- * before the turn's last text block fold behind the summary line while the ones
- * after it — the step the turn is in the middle of — keep drawing until a text
- * block arrives to cover them. That is what a reader watching a turn sees: "Step
- * 1 — restore the prices", the calls doing it, and then the text of step 2, at
- * which point the calls of step 1 fold away above. A turn that has written
+ * While the turn runs, what folds is only the steps it has written over: a text
+ * block is the line drawn under the work that produced it, so the steps before
+ * the turn's last text block fold behind the summary line while the ones after it
+ * — the step the turn is in the middle of — keep drawing until a text block
+ * arrives to cover them. That is what a reader watching a turn sees: "Step 1 —
+ * restore the prices", the calls doing it, and then the text of step 2, at which
+ * point the calls of step 1 fold away above. A running turn that has written
  * nothing at all, but has a composed draft or a picture to read, folds every step
- * it has; a turn that was stopped while thinking keeps them for the same reason
- * it was never folded — there is nothing there to read.
+ * it has. Once `running` is false every step is covered, so a stopped turn's
+ * last thoughts do not stay on screen merely because no text followed them.
  *
  * `key` is the prompt that opened the turn, which is what an expanded turn is
  * remembered by, so a re-render does not fold it again. An answer typed into a
  * question is drawn as a prompt but does not open a turn: the model asked
  * mid-turn and carried on from the reply.
  */
-export function collapsedTurns(messages: SessionMessage[], compact: boolean): Map<string, CollapsedTurn> {
+export function collapsedTurns(
+  messages: SessionMessage[],
+  compact: boolean,
+  running = false,
+): Map<string, CollapsedTurn> {
   const turns = new Map<string, CollapsedTurn>()
   if (!compact) return turns
 
@@ -105,7 +113,7 @@ export function collapsedTurns(messages: SessionMessage[], compact: boolean): Ma
    * further on. The digests are still computed once per message and cached, so
    * the walk costs the turns' counts, not their text.
    */
-  function close() {
+  function close(live = false) {
     const current = turn
     turn = null
     if (!current) return
@@ -133,9 +141,11 @@ export function collapsedTurns(messages: SessionMessage[], compact: boolean): Ma
      * The last message the turn wrote in.
      *
      * The steps up to here are the ones a text block covers, and they fold;
-     * everything after is the step in progress, drawn until the turn writes
-     * again. `-1` is a turn that has written nothing: it has no such boundary
-     * and folds every step, if it has anything else to read at all.
+     * while the turn is still running, everything after is the step in progress,
+     * drawn until the turn writes again. `-1` is a turn that has written nothing:
+     * it has no such boundary, so a running turn folds every step only when it
+     * has something else to read, and a finished one folds them all behind its
+     * summary line.
      */
     let wroteAt = -1
     for (let index = 0; index < digests.length; index++) {
@@ -156,11 +166,12 @@ export function collapsedTurns(messages: SessionMessage[], compact: boolean): Ma
       readable = readable || digest.readable
       let hides = false
       for (const step of digest.steps) {
-        // A step is covered once a text block of a later message follows it, or
-        // one further down its own message. As long as it is not, it is the work
+        // A step is covered once the turn is over, or — while it is still
+        // running — once a text block of a later message follows it, or one
+        // further down its own message. As long as it is not, it is the work
         // being done and stays where it is.
         const covered =
-          wroteAt < 0 || index < wroteAt || (index === wroteAt && step.index < digest.written)
+          !live || wroteAt < 0 || index < wroteAt || (index === wroteAt && step.index < digest.written)
         if (!covered) {
           let kept = trailing.get(id)
           if (!kept) trailing.set(id, (kept = new Set()))
@@ -189,7 +200,7 @@ export function collapsedTurns(messages: SessionMessage[], compact: boolean): Ma
       if (hides && !anchor) anchor = id
     }
 
-    if (anchor && readable && (tools || thoughts)) {
+    if (anchor && (readable || !live) && (tools || thoughts)) {
       const collapsed: CollapsedTurn = { key, anchor, tools, thoughts, hidden, trailing }
       for (const id of ids) turns.set(id, collapsed)
     }
@@ -212,7 +223,7 @@ export function collapsedTurns(messages: SessionMessage[], compact: boolean): Ma
     turn.ids.push(message.id)
     turn.digests.push(digest(message))
   }
-  close()
+  close(running)
   return turns
 }
 

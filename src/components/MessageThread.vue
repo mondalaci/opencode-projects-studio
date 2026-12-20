@@ -54,7 +54,14 @@ const promptIDs = computed(() => conversation.value.filter((message) => message.
  */
 const opened = ref<Set<string>>(new Set())
 
-const collapsed = computed(() => collapsedTurns(conversation.value, compactReading.value))
+/**
+ * Whether the newest turn is still going: streaming, retrying, or parked on a
+ * question or permission. Only that turn keeps its steps in view; every turn
+ * before it has ended and folds completely.
+ */
+const running = computed(() => isBusy.value || awaitingUser.value)
+
+const collapsed = computed(() => collapsedTurns(conversation.value, compactReading.value, running.value))
 
 /** One row per message, with what the compact view makes of it. */
 interface Row {
