@@ -117,6 +117,16 @@ const contentBelow = ref(false)
 /** Where a streamed text/reasoning ordinal landed in an assistant message's content. */
 const streamIndex = new Map<string, { text: Map<number, number>; reasoning: Map<number, number> }>()
 
+/**
+ * User messages sent while a turn was still running and queued behind it.
+ *
+ * The server does not store a queued prompt until the running turn ends, so
+ * until then the message exists only in this view. It belongs after the whole
+ * running turn, not just the step that happened to be at the end when it was
+ * sent: steps that start while the prompt waits belong above it.
+ */
+const queuedMessageIDs = new Set<string>()
+
 function indexFor(messageID: string) {
   let index = streamIndex.get(messageID)
   if (!index) {
@@ -285,7 +295,17 @@ function mergeMessages(current: SessionMessage[], fetched: SessionMessage[]): Se
   // A placeholder is only ever standing in for a message the server has already
   // accepted, so once a page has arrived it has nothing left to do.
   for (const message of current) if (message.id.startsWith("local-")) byID.delete(message.id)
-  const next = [...byID.values()].sort((a, b) => (a.time?.created ?? 0) - (b.time?.created ?? 0))
+  // A prompt queued behind a running turn has only the local send time until
+  // the server stores it when the turn ends. Keep it after everything already
+  // in the conversation so it does not drift back above the steps it waits for.
+  const sortKey = (message: SessionMessage) =>
+    queuedMessageIDs.has(message.id) ? Number.POSITIVE_INFINITY : (message.time?.created ?? 0)
+  const next = [...byID.values()].sort((a, b) => {
+    const left = sortKey(a)
+    const right = sortKey(b)
+    if (left === right) return 0
+    return left < right ? -1 : 1
+  })
   // When the order and every object are unchanged, keep the old array reference:
   // Vue then has nothing to patch at all.
   if (next.length === current.length && next.every((message, index) => message === current[index])) return current
@@ -293,15 +313,25 @@ function mergeMessages(current: SessionMessage[], fetched: SessionMessage[]): Se
 }
 
 /**
- * Add a message the user just sent, in front of the turn it starts.
+ * Add a message the user just sent.
  *
- * `session.step.started` can beat the prompt response back to the client, so
- * this turn's assistant step is often already in the list — and a streamed step
- * sits at its end. Appending the message after it would print the message under
- * the step it started, putting the answer above the question; the step is not
- * complete until the turn ends, so an unfinished trailing step is this one.
+ * A prompt sent while the previous turn is still running waits behind it on the
+ * server. It is marked as queued and kept at the end, after the running turn,
+ * rather than in front of the unfinished step that was there when it was sent.
+ *
+ * Otherwise this message starts a turn of its own. `session.step.started` can
+ * beat the prompt response back to the client, so that turn's assistant step is
+ * often already in the list — and a streamed step sits at its end. Appending
+ * the message after it would print the message under the step it started,
+ * putting the answer above the question; the step is not complete until the
+ * turn ends, so an unfinished trailing step is this one.
  */
-function addUserMessage(message: UserMessage) {
+function addUserMessage(message: UserMessage, queued = false) {
+  if (queued) {
+    queuedMessageIDs.add(message.id)
+    messages.value = [...messages.value, message]
+    return
+  }
   let at = messages.value.length
   while (at > 0) {
     const previous = messages.value[at - 1]
@@ -309,6 +339,24 @@ function addUserMessage(message: UserMessage) {
     at--
   }
   messages.value = [...messages.value.slice(0, at), message, ...messages.value.slice(at)]
+}
+
+/**
+ * The queued prompts become the next turn's prompts once the running turn ends.
+ *
+ * The server stamps them when it stores them at that point, so give the local
+ * copies the same place in the order: after what the finished turn wrote, and
+ * before anything the new turn writes.
+ */
+function releaseQueuedMessages() {
+  if (!queuedMessageIDs.size) return
+  const released = new Set(queuedMessageIDs)
+  queuedMessageIDs.clear()
+  const newest = messages.value.reduce((time, message) => Math.max(time, message.time?.created ?? 0), 0)
+  const stamp = Math.max(Date.now(), newest + 1)
+  messages.value = messages.value.map((message) =>
+    released.has(message.id) ? { ...message, time: { ...message.time, created: stamp } } : message,
+  )
 }
 
 function findMessage(id: string) {
@@ -343,11 +391,15 @@ function ensureAssistant(id: string, base: Partial<AssistantMessage> = {}): Assi
     time: { created: base.time?.created ?? Date.now() },
     ...base,
   }
-  // Appended rather than sorted: a step arriving on the stream belongs after
+  // A step of the turn that is still running belongs above any prompt queued
+  // behind that turn: it is part of the work the queued prompt is waiting for.
+  const queuedAt = messages.value.findIndex((message) => queuedMessageIDs.has(message.id))
+  const at = queuedAt === -1 ? messages.value.length : queuedAt
+  // Placed rather than sorted: a step arriving on the stream belongs after
   // everything loaded, and its `started` stamp comes from the server's clock
   // while a message the user just sent is stamped locally. Sorting the two can
   // put the step above the message it is answering.
-  messages.value = [...messages.value, created]
+  messages.value = [...messages.value.slice(0, at), created, ...messages.value.slice(at)]
   return created
 }
 
@@ -486,6 +538,7 @@ export function useChat() {
     error.value = null
     messages.value = []
     streamIndex.clear()
+    queuedMessageIDs.clear()
     todos.value = []
     status.value = { type: "idle" }
     // A session being opened is a turn adopted, not one started here: where it
@@ -636,6 +689,12 @@ export function useChat() {
     sending.value = true
     error.value = null
     scrollToBottomRequest.value++
+    // A prompt sent while a turn is still running waits behind it. If that turn
+    // ends before the request comes back, the prompt is already the next turn's
+    // prompt instead, so it belongs in front of the new step just like an idle
+    // send.
+    const wasRunning = status.value.type !== "idle"
+    const turnEndedBefore = endedTurns
     try {
       const sent = await deliver(client, sessionID, input, directory)
       // Show the message immediately, under the id the server gave it, so the
@@ -656,7 +715,7 @@ export function useChat() {
         })),
         time: { created: Date.now() },
       }
-      addUserMessage(optimistic)
+      addUserMessage(optimistic, wasRunning && endedTurns === turnEndedBefore)
       beginTurn()
     } catch (err) {
       error.value = err instanceof Error ? err.message : String(err)
@@ -906,6 +965,7 @@ export function useChat() {
 
   function completeTurn(outcome: "succeeded" | "failed" | "interrupted") {
     endedTurns++
+    releaseQueuedMessages()
     if (status.value.type !== "idle") status.value = { type: "idle" }
     settleUnfinishedTools(outcome)
   }
@@ -984,7 +1044,12 @@ export function useChat() {
 
     switch (type) {
       case "session.execution.started":
-        if (isCurrent) beginTurn()
+        // A new execution's start is also proof the turn any queued prompts were
+        // waiting behind is over, even if its terminal frame was lost.
+        if (isCurrent) {
+          releaseQueuedMessages()
+          beginTurn()
+        }
         break
       case "session.execution.succeeded":
       case "session.execution.failed":
@@ -1248,6 +1313,7 @@ export function useChat() {
     currentSessionID.value = null
     messages.value = []
     streamIndex.clear()
+    queuedMessageIDs.clear()
     status.value = { type: "idle" }
     turnAnchor.value = null
     error.value = null
