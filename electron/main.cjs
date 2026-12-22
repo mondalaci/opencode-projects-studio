@@ -595,8 +595,8 @@ function createWindow(url) {
     // Only restore the position once it is known to sit on a live display.
     ...(bounds ? { x: bounds.x, y: bounds.y } : {}),
     // Narrow enough to shrink past the left sidebar's 720px collapse
-    // breakpoint once the right panel has already given way.
-    minWidth: 640,
+    // breakpoint and down to a phone-width reading column.
+    minWidth: 360,
     minHeight: 560,
     backgroundColor: BACKGROUND,
     title: "OpenCode Projects Studio",

@@ -511,7 +511,8 @@ end of the window and carries the app's own minimize / maximize / close buttons.
 On a tight window the right panel collapses first (below 1200px) and the chat
 sidebar collapses second (below 720px), with the window buttons moving into the
 centre pane's header when the right panel is gone. The window can be resized down
-to 640px so both collapses are reachable from the desktop app. Those header strips are also the
+to 360px so both collapses are reachable from the desktop app and the reading
+column can go narrow. Those header strips are also the
 window's drag regions (`-webkit-app-region: drag`, with interactive elements
 opted out), so the window is moved by its headers, and double-clicking one
 maximizes it. The sidebar spends no height on a header of its own: its search and
