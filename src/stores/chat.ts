@@ -118,14 +118,22 @@ const contentBelow = ref(false)
 const streamIndex = new Map<string, { text: Map<number, number>; reasoning: Map<number, number> }>()
 
 /**
- * User messages sent while a turn was still running and queued behind it.
+ * User messages admitted while the agent was still working but not yet delivered.
  *
- * The server does not store a queued prompt until the running turn ends, so
- * until then the message exists only in this view. It belongs after the whole
- * running turn, not just the step that happened to be at the end when it was
- * sent: steps that start while the prompt waits belong above it.
+ * Sending defaults to the server's `steer` delivery: the prompt waits in the
+ * session inbox and lands at the next safe step boundary, before the step that
+ * answers it. Until the inbox reports it delivered it exists only in this view,
+ * and belongs at the end — below the step that was running when it was sent, not
+ * above it. Once delivered it is ordinary history, ahead of the reply.
  */
 const queuedMessageIDs = new Set<string>()
+
+/**
+ * Inbox items whose `session.inbox.delivered` event beat the prompt response
+ * back to the view, so the message is added already delivered rather than
+ * pending. The prompt id is the inbox id.
+ */
+const deliveredEarly = new Set<string>()
 
 function indexFor(messageID: string) {
   let index = streamIndex.get(messageID)
@@ -295,9 +303,12 @@ function mergeMessages(current: SessionMessage[], fetched: SessionMessage[]): Se
   // A placeholder is only ever standing in for a message the server has already
   // accepted, so once a page has arrived it has nothing left to do.
   for (const message of current) if (message.id.startsWith("local-")) byID.delete(message.id)
-  // A prompt queued behind a running turn has only the local send time until
-  // the server stores it when the turn ends. Keep it after everything already
-  // in the conversation so it does not drift back above the steps it waits for.
+  // A message in the page has been delivered: its pending mark is over, and its
+  // server-stamped place in the order applies from here on.
+  for (const message of fetched) queuedMessageIDs.delete(message.id)
+  // A prompt still waiting in the inbox has only the local send time. Keep it
+  // after everything already in the conversation so it does not drift back above
+  // the step that was running when it was sent.
   const sortKey = (message: SessionMessage) =>
     queuedMessageIDs.has(message.id) ? Number.POSITIVE_INFINITY : (message.time?.created ?? 0)
   const next = [...byID.values()].sort((a, b) => {
@@ -315,9 +326,11 @@ function mergeMessages(current: SessionMessage[], fetched: SessionMessage[]): Se
 /**
  * Add a message the user just sent.
  *
- * A prompt sent while the previous turn is still running waits behind it on the
- * server. It is marked as queued and kept at the end, after the running turn,
- * rather than in front of the unfinished step that was there when it was sent.
+ * A prompt sent while the agent is still working waits in its inbox for the
+ * next safe step boundary. It is marked as pending and kept at the end, below
+ * the step that was running when it was sent, rather than in front of that
+ * unfinished step. `session.inbox.delivered` (or the next step starting) turns
+ * it into ordinary history ahead of the reply.
  *
  * Otherwise this message starts a turn of its own. `session.step.started` can
  * beat the prompt response back to the client, so that turn's assistant step is
@@ -342,11 +355,23 @@ function addUserMessage(message: UserMessage, queued = false) {
 }
 
 /**
- * The queued prompts become the next turn's prompts once the running turn ends.
+ * A prompt has been taken out of the inbox and put into history.
  *
- * The server stamps them when it stores them at that point, so give the local
- * copies the same place in the order: after what the finished turn wrote, and
- * before anything the new turn writes.
+ * Its place in the array already says where it belongs — after the steps that
+ * were there when it was sent, before the reply that is about to follow — so
+ * only the pending mark is dropped.
+ */
+function releaseQueuedMessage(id: string) {
+  queuedMessageIDs.delete(id)
+}
+
+/**
+ * Release every prompt still pending at the end of a turn.
+ *
+ * This is the turn-end safety net (a lost delivery event, or a future `queue`
+ * delivery that waits for idle): the server stamps such a prompt when it stores
+ * it at that point, so give the local copy a time after what the finished turn
+ * wrote and before anything the next turn writes.
  */
 function releaseQueuedMessages() {
   if (!queuedMessageIDs.size) return
@@ -391,8 +416,10 @@ function ensureAssistant(id: string, base: Partial<AssistantMessage> = {}): Assi
     time: { created: base.time?.created ?? Date.now() },
     ...base,
   }
-  // A step of the turn that is still running belongs above any prompt queued
-  // behind that turn: it is part of the work the queued prompt is waiting for.
+  // A step that starts while a prompt is still waiting in the inbox belongs
+  // above it: that prompt was sent mid-step and cannot be answered until later.
+  // (A steer has been delivered before any step that answers it starts, so its
+  // pending mark is already cleared by the time this step arrives.)
   const queuedAt = messages.value.findIndex((message) => queuedMessageIDs.has(message.id))
   const at = queuedAt === -1 ? messages.value.length : queuedAt
   // Placed rather than sorted: a step arriving on the stream belongs after
@@ -539,6 +566,7 @@ export function useChat() {
     messages.value = []
     streamIndex.clear()
     queuedMessageIDs.clear()
+    deliveredEarly.clear()
     todos.value = []
     status.value = { type: "idle" }
     // A session being opened is a turn adopted, not one started here: where it
@@ -715,7 +743,8 @@ export function useChat() {
         })),
         time: { created: Date.now() },
       }
-      addUserMessage(optimistic, wasRunning && endedTurns === turnEndedBefore)
+      const delivered = deliveredEarly.delete(optimistic.id)
+      addUserMessage(optimistic, wasRunning && endedTurns === turnEndedBefore && !delivered)
       beginTurn()
     } catch (err) {
       error.value = err instanceof Error ? err.message : String(err)
@@ -1102,8 +1131,21 @@ export function useChat() {
         error.value = err?.message || "Session error"
         break
       }
+      case "session.inbox.delivered": {
+        if (!isCurrent) return
+        const inboxID = data.inboxID as string | undefined
+        if (!inboxID) break
+        if (queuedMessageIDs.has(inboxID)) releaseQueuedMessage(inboxID)
+        else if (sending.value && !findMessage(inboxID)) deliveredEarly.add(inboxID)
+        break
+      }
       case "session.step.started": {
         if (!isCurrent) return
+        // Steers are delivered before the next model call, so any prompt still
+        // marked pending when a new step starts is being answered by this step
+        // and belongs above it. (The delivered event normally does this first;
+        // this covers a frame lost on the way.)
+        for (const id of [...queuedMessageIDs]) releaseQueuedMessage(id)
         const messageID = data.assistantMessageID as string | undefined
         if (messageID) {
           ensureAssistant(messageID, {
@@ -1314,6 +1356,7 @@ export function useChat() {
     messages.value = []
     streamIndex.clear()
     queuedMessageIDs.clear()
+    deliveredEarly.clear()
     status.value = { type: "idle" }
     turnAnchor.value = null
     error.value = null
