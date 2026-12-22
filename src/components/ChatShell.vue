@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { X, ArrowDownToLine, CircleAlert, Check, Hash, Moon, MessageSquareText, Rows3, Settings, Sun } from "lucide-vue-next"
-import { desktopBridge } from "@/api/desktop"
+import { desktopBridge, type StudioHandoffResult } from "@/api/desktop"
 import type { AssistantMessage } from "@/api/types"
 import Sidebar from "./Sidebar.vue"
 import SourceControl from "./SourceControl.vue"
@@ -436,9 +436,18 @@ onMounted(() => {
   })
   // The launcher's Enter hands a prompt to the running window through the
   // loopback endpoint; the main process pushes it here, where the opencode
-  // client already lives.
+  // client already lives. The session id goes back so the caller can be told
+  // which conversation its request opened.
   stopHandoff = desktopBridge()?.studio?.onHandoff((request) => {
-    void app.openHandoff(request)
+    void (async () => {
+      let result: StudioHandoffResult
+      try {
+        result = await app.openHandoff(request)
+      } catch (cause) {
+        result = { error: cause instanceof Error ? cause.message : String(cause) }
+      }
+      if (request.requestId) desktopBridge()?.studio?.completeHandoff?.(request.requestId, result)
+    })()
   })
   window.addEventListener("keydown", onKeyDown)
   window.addEventListener("keyup", onKeyUp)

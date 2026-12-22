@@ -2,9 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue"
 import { Check, HelpCircle, ShieldAlert } from "lucide-vue-next"
 import ShortcutBadge from "./ShortcutBadge.vue"
+import EmailApprovalCard from "./EmailApprovalCard.vue"
 import type { FormDetail, FormField, FormOption, PermissionReply, PermissionRequest } from "@/api/types"
 import { useApp } from "@/stores/app"
 import { answerKeys } from "@/stores/shortcuts"
+import { isEmailApprovalForm } from "@/utils/emailApproval"
 import {
   answersSettle,
   fieldDefault,
@@ -29,8 +31,15 @@ const sending = new Set<string>()
 /** Permission requests already being replied to, for the same reason. */
 const permissionSending = new Set<string>()
 
-/** The topmost pending form, which owns the number and Yes/No shortcuts. */
-const activeForm = computed<FormDetail | null>(() => pendingForms.value[0] ?? null)
+/**
+ * The generic question forms. Email approvals have their own editable card
+ * and buttons, so the question keyboard shortcuts never act on them (a
+ * stray Ctrl+Y must not send an email).
+ */
+const questionForms = computed(() => pendingForms.value.filter((form) => !isEmailApprovalForm(form)))
+
+/** The topmost pending question form, which owns the number and Yes/No shortcuts. */
+const activeForm = computed<FormDetail | null>(() => questionForms.value[0] ?? null)
 
 /** The question Ctrl+Y / Ctrl+N and Alt+digit currently act on. */
 const activeField = computed<FormField | null>(() => {
@@ -240,7 +249,7 @@ function handleFormKey(event: KeyboardEvent, ctrl: boolean, alt: boolean, digit:
 
 function onKeyDown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.repeat) return
-  if (!pendingPermissions.value.length && !pendingForms.value.length) return
+  if (!pendingPermissions.value.length && !questionForms.value.length) return
   const ctrl = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
   const alt = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
   if (!ctrl && !alt) return
@@ -293,78 +302,81 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeyDown, true))
       </div>
     </div>
 
-    <div v-for="form in pendingForms" :key="form.id" class="card question">
-      <div class="card-head">
-        <HelpCircle :size="16" class="icon-accent" />
-        <span>{{ form.title || "Question" }}</span>
-      </div>
-      <div
-        v-for="(field, fieldIndex) in visibleFields(form)"
-        :key="field.key"
-        class="question-block"
-        :class="{ active: visibleFields(form).length > 1 && isActiveField(form, field) }"
-      >
-        <div class="question-heading">
-          <p class="question-text">{{ field.title || field.key }}</p>
-          <span v-if="visibleFields(form).length > 1" class="question-keys">
-            <ShortcutBadge always placement="inline" modifier="ctrl" :key-label="String(fieldIndex + 1)" />
-          </span>
+    <template v-for="form in pendingForms" :key="form.id">
+      <EmailApprovalCard v-if="isEmailApprovalForm(form)" :form="form" />
+      <div v-else class="card question">
+        <div class="card-head">
+          <HelpCircle :size="16" class="icon-accent" />
+          <span>{{ form.title || "Question" }}</span>
         </div>
-        <p v-if="field.description" class="question-desc">{{ field.description }}</p>
-
-        <!-- The card carries what is *chosen*; anything free-form is answered by
-             typing in the composer, so no question grows a second input area. -->
-        <div v-if="choices(field).length" class="options" :class="{ row: field.type === 'boolean' }">
-          <button
-            v-for="(option, optionIndex) in choices(field)"
-            :key="option.value"
-            class="option"
-            :class="{ picked: isPicked(form, field, option.value) }"
-            @click="choose(form, field, option.value)"
-          >
-            <span class="option-mark"><Check v-if="isPicked(form, field, option.value)" :size="14" /></span>
-            <span class="option-body">
-              <span class="option-label">{{ option.label }}</span>
-              <span v-if="option.description" class="option-desc">{{ option.description }}</span>
+        <div
+          v-for="(field, fieldIndex) in visibleFields(form)"
+          :key="field.key"
+          class="question-block"
+          :class="{ active: visibleFields(form).length > 1 && isActiveField(form, field) }"
+        >
+          <div class="question-heading">
+            <p class="question-text">{{ field.title || field.key }}</p>
+            <span v-if="visibleFields(form).length > 1" class="question-keys">
+              <ShortcutBadge always placement="inline" modifier="ctrl" :key-label="String(fieldIndex + 1)" />
             </span>
-            <span class="option-keys">
-              <ShortcutBadge
-                v-if="!isBinary(field)"
-                always
-                placement="inline"
-                modifier="alt"
-                :key-label="String(optionIndex + 1)"
-              />
-              <ShortcutBadge
-                v-if="isBinary(field) && yesOptionIndex(choices(field)) === optionIndex"
-                always
-                placement="inline"
-                modifier="ctrl"
-                key-label="Y"
-              />
-              <ShortcutBadge
-                v-if="isBinary(field) && noOptionIndex(choices(field)) === optionIndex"
-                always
-                placement="inline"
-                modifier="ctrl"
-                key-label="N"
-              />
+          </div>
+          <p v-if="field.description" class="question-desc">{{ field.description }}</p>
+
+          <!-- The card carries what is *chosen*; anything free-form is answered by
+               typing in the composer, so no question grows a second input area. -->
+          <div v-if="choices(field).length" class="options" :class="{ row: field.type === 'boolean' }">
+            <button
+              v-for="(option, optionIndex) in choices(field)"
+              :key="option.value"
+              class="option"
+              :class="{ picked: isPicked(form, field, option.value) }"
+              @click="choose(form, field, option.value)"
+            >
+              <span class="option-mark"><Check v-if="isPicked(form, field, option.value)" :size="14" /></span>
+              <span class="option-body">
+                <span class="option-label">{{ option.label }}</span>
+                <span v-if="option.description" class="option-desc">{{ option.description }}</span>
+              </span>
+              <span class="option-keys">
+                <ShortcutBadge
+                  v-if="!isBinary(field)"
+                  always
+                  placement="inline"
+                  modifier="alt"
+                  :key-label="String(optionIndex + 1)"
+                />
+                <ShortcutBadge
+                  v-if="isBinary(field) && yesOptionIndex(choices(field)) === optionIndex"
+                  always
+                  placement="inline"
+                  modifier="ctrl"
+                  key-label="Y"
+                />
+                <ShortcutBadge
+                  v-if="isBinary(field) && noOptionIndex(choices(field)) === optionIndex"
+                  always
+                  placement="inline"
+                  modifier="ctrl"
+                  key-label="N"
+                />
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- A form that keeps its button: nothing on the card ends a multiple
+             choice or a browser step, so those are sent by hand. -->
+        <div v-if="needsSubmit(form)" class="actions">
+          <button class="primary" @click="submit(form)">
+            <span>Submit</span>
+            <span class="btn-keys">
+              <ShortcutBadge always placement="inline" modifier="ctrl" key-label="Enter" />
             </span>
           </button>
         </div>
       </div>
-
-      <!-- A form that keeps its button: nothing on the card ends a multiple
-           choice or a browser step, so those are sent by hand. -->
-      <div v-if="needsSubmit(form)" class="actions">
-        <button class="primary" @click="submit(form)">
-          <span>Submit</span>
-          <span class="btn-keys">
-            <ShortcutBadge always placement="inline" modifier="ctrl" key-label="Enter" />
-          </span>
-        </button>
-      </div>
-    </div>
+    </template>
   </div>
 </template>
 

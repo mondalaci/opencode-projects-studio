@@ -21,7 +21,11 @@
  * as well — a prompt whose images sit between its words, not in a strip. A body
  * may name a model too (`model: {providerID, id, variant?}`); without one the
  * new conversation starts on the model the app would start any new conversation
- * on, and a variant names the reasoning effort that model should run at.
+ * on, and a variant names the reasoning effort that model should run at. An
+ * optional `title` names the conversation. The reply carries the new
+ * `sessionID` once the renderer has created it, so a caller can link to or
+ * follow that conversation; a failed creation answers with a non-2xx status and
+ * an `error` instead of pretending the request landed.
  *
  * `/models` answers a caller that wants to offer those models itself: the ones
  * starred in the picker, with the names the catalogue gives them and the
@@ -141,10 +145,11 @@ function handoffFile(raw, query) {
 }
 
 /**
- * The handoff request: where the conversation should live and what it should
- * say. A directory is required — a handoff with nowhere to go is a mistake, not
- * a request to use whatever is open — while an empty query is fine, meaning
- * "just open a new conversation there".
+ * The handoff request: where the conversation should live, what it should be
+ * called and what it should say. A directory is required — a handoff with
+ * nowhere to go is a mistake, not a request to use whatever is open — while an
+ * empty query is fine, meaning "just open a new conversation there". `title`
+ * names the new conversation when the caller has a purpose for it.
  *
  * The query string is the older, text-only form. A JSON body supersedes it and
  * adds the pictures, each anchored into the text by its mention.
@@ -165,12 +170,14 @@ function handoffFile(raw, query) {
 function readHandoff(url, body) {
   let directory = url.searchParams.get("directory")?.trim()
   let query = url.searchParams.get("query") ?? ""
+  let title = url.searchParams.get("title")?.trim()
   let files
   let model
   let background = url.searchParams.get("background") === "1" || url.searchParams.get("background") === "true"
   if (body && typeof body === "object") {
     if (typeof body.directory === "string") directory = body.directory.trim()
     if (typeof body.text === "string") query = body.text
+    if (typeof body.title === "string") title = body.title.trim()
     if (body.background === true) background = true
     model = handoffModel(body.model)
     if (Array.isArray(body.files)) {
@@ -184,6 +191,8 @@ function readHandoff(url, body) {
   if (!bounded || !path.isAbsolute(bounded)) return null
   const sliced = query.slice(0, MAX_QUERY)
   const request = { directory: path.normalize(bounded), query: sliced }
+  const boundedTitle = text(title, MAX_TITLE)
+  if (boundedTitle) request.title = boundedTitle
   if (background) request.background = true
   if (model) request.model = model
   if (files?.length) {
@@ -470,7 +479,7 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
         return
       }
       readBody(req, MAX_HANDOFF_BYTES)
-        .then((buffer) => {
+        .then(async (buffer) => {
           let raw = null
           if (buffer.length) {
             try {
@@ -485,14 +494,33 @@ function createStatusServer({ port = PREFERRED_PORT, host = "127.0.0.1" } = {}) 
             send(res, 400, JSON.stringify({ error: "unusable handoff" }))
             return
           }
-          for (const listener of handoffListeners) {
+          const listeners = [...handoffListeners]
+          if (!listeners.length) {
+            send(res, 503, JSON.stringify({ ok: false, error: "studio unavailable" }))
+            return
+          }
+          const results = []
+          for (const listener of listeners) {
             try {
-              listener(request)
+              results.push(await listener(request))
             } catch (error) {
               console.warn("[status] handoff listener failed:", error?.message ?? error)
+              results.push({ error: error?.message ?? String(error) })
             }
           }
-          send(res, 202, JSON.stringify({ ok: true, directory: request.directory }))
+          const result = results.find((item) => item && typeof item === "object") ?? {}
+          if (!isSessionID(result.sessionID)) {
+            const reason = typeof result.error === "string" && result.error ? result.error : "handoff failed"
+            send(
+              res,
+              result.unavailable ? 503 : 500,
+              JSON.stringify({ ok: false, directory: request.directory, error: reason }),
+            )
+            return
+          }
+          const response = { ok: true, directory: request.directory, sessionID: result.sessionID }
+          if (typeof result.warning === "string" && result.warning) response.warning = result.warning
+          send(res, 202, JSON.stringify(response))
         })
         .catch((error) => {
           if (res.headersSent) return

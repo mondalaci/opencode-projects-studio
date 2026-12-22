@@ -140,6 +140,18 @@ const studioApi = {
    * changes and the main process serves it at the loopback `/models`.
    */
   publishModels: (payload) => ipcRenderer.send("studio:models", payload),
+  /**
+   * Report the result of a handed-off conversation back to the main process.
+   * The loopback `/handoff` caller is still waiting for the session id.
+   */
+  completeHandoff: (requestId, result) => {
+    if (typeof requestId !== "string" || !requestId) return
+    ipcRenderer.send("studio:handoff-result", {
+      requestId,
+      sessionID: typeof result?.sessionID === "string" ? result.sessionID : undefined,
+      error: typeof result?.error === "string" ? result.error : undefined,
+    })
+  },
 }
 
 /**

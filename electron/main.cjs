@@ -122,6 +122,15 @@ let detachHandoff = null
 let detachFocus = null
 
 /**
+ * A `/handoff` request is answered only once the renderer has created the
+ * conversation and reported its session id back. Each forwarded request gets
+ * an id of its own so two callers cannot consume each other's result.
+ */
+const HANDOFF_TIMEOUT_MS = 30_000
+let handoffSequence = 0
+const pendingHandoffs = new Map()
+
+/**
  * The renderer holds the attention rollup, so the web chat's picture is pushed
  * to it rather than kept here. A renderer that has just loaded has missed every
  * earlier push — reloading the UI would otherwise blank the web chat section
@@ -149,14 +158,28 @@ function handOff(request) {
   const [window] = BrowserWindow.getAllWindows()
   if (!window || window.isDestroyed()) {
     console.warn("[main] handoff arrived with no window to open it in")
-    return
+    return Promise.resolve({ error: "The Studio window is not available.", unavailable: true })
   }
   if (!request.background) {
     if (window.isMinimized()) window.restore()
     window.show()
     window.focus()
   }
-  window.webContents.send("studio:handoff", request)
+  const requestId = `handoff-${++handoffSequence}`
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingHandoffs.delete(requestId)
+      resolve({ error: "The Studio did not create the conversation in time." })
+    }, HANDOFF_TIMEOUT_MS)
+    pendingHandoffs.set(requestId, { resolve, timer })
+    try {
+      window.webContents.send("studio:handoff", { ...request, requestId })
+    } catch (error) {
+      clearTimeout(timer)
+      pendingHandoffs.delete(requestId)
+      resolve({ error: error?.message ?? String(error) })
+    }
+  })
 }
 
 /**
@@ -551,6 +574,20 @@ function registerIpc() {
   // the endpoint accepting it.
   ipcMain.on("studio:models", (event, payload) => {
     if (senderWindow(event)) statusServer?.publishModels(payload)
+  })
+  // The renderer answers a handed-off conversation with the session it created,
+  // which is what lets the loopback `/handoff` reply carry that session id.
+  ipcMain.on("studio:handoff-result", (event, payload) => {
+    if (!senderWindow(event)) return
+    const requestId = typeof payload?.requestId === "string" ? payload.requestId : ""
+    const pending = pendingHandoffs.get(requestId)
+    if (!pending) return
+    clearTimeout(pending.timer)
+    pendingHandoffs.delete(requestId)
+    const sessionID = typeof payload.sessionID === "string" ? payload.sessionID : ""
+    const error = typeof payload.error === "string" && payload.error ? payload.error : undefined
+    if (isSessionID(sessionID)) pending.resolve({ sessionID, warning: error })
+    else pending.resolve({ error: error ?? "The conversation could not be created." })
   })
 
   ipcMain.handle("app:info", () => ({

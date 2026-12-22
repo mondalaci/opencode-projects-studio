@@ -319,6 +319,8 @@ export interface StudioHandoff {
   directory: string
   /** The prompt to send; empty means "just open a new conversation". */
   query: string
+  /** Optional title for the new conversation. */
+  title?: string
   /** Pictures carried with the prompt, anchored into `query` by their mentions. */
   files?: StudioHandoffFile[]
   /**
@@ -334,6 +336,16 @@ export interface StudioHandoff {
    * screen stay put. "Send without switching", for the launcher's Ctrl+Enter.
    */
   background?: boolean
+  /** Correlation id the main process attaches when forwarding a handoff. */
+  requestId?: string
+}
+
+/** The outcome the renderer reports for a handed-off conversation. */
+export interface StudioHandoffResult {
+  /** The conversation it created; absent when creation failed. */
+  sessionID?: string
+  /** A prompt-delivery problem after the conversation existed, or the failure. */
+  error?: string
 }
 
 /** One model as the launcher's picker offers it. */
@@ -358,6 +370,11 @@ export interface StudioModelList {
 export interface DesktopStudioApi {
   /** Subscribe to handoffs; returns an unsubscribe function. */
   onHandoff(listener: (request: StudioHandoff) => void): () => void
+  /**
+   * Report the session a handoff created, so the loopback caller can be
+   * answered with it. Absent in older preloads and outside Electron.
+   */
+  completeHandoff?(requestId: string, result: StudioHandoffResult): void
   /**
    * Publish the models a launcher may offer, for the loopback `/models`. The
    * list is pushed whole whenever it changes — it is this window's own

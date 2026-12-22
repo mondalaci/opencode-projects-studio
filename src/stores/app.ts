@@ -1,5 +1,5 @@
 import type { Credentials } from "@/api/client"
-import { desktopBridge, type StudioHandoff } from "@/api/desktop"
+import { desktopBridge, type StudioHandoff, type StudioHandoffResult } from "@/api/desktop"
 import type { InstanceInfo } from "@/api/discovery"
 import { isRootDirectory, sessionDirectory, type AssistantMessage, type ModelRef, type SessionInfo } from "@/api/types"
 import { useChat } from "./chat"
@@ -305,24 +305,32 @@ export function useApp() {
    * Ctrl+Enter — starts the same conversation but leaves the studio where it is;
    * see `startHandoffInBackground`.
    */
-  async function openHandoff(request: StudioHandoff): Promise<boolean> {
+  async function openHandoff(request: StudioHandoff): Promise<StudioHandoffResult> {
     const client = connection.client.value
-    if (!client) return false
+    if (!client) return { error: "Not connected to a server." }
     if (request.background) return startHandoffInBackground(client, request)
     // A project whose folder is gone is refused — and explained — by the switch.
-    if (!(await switchProject(request.directory))) return false
+    if (!(await switchProject(request.directory))) {
+      return { error: `Could not open ${request.directory}.` }
+    }
     // The launcher's model tag decides what the conversation starts on; a tag
     // naming a model this catalogue no longer offers is dropped by the resolve,
     // and the conversation then starts on the app's default.
-    const session = await newChat(server.resolveModel(request.model) ?? server.defaultModel.value)
+    const session = await newChat(server.resolveModel(request.model) ?? server.defaultModel.value, request.title)
     if (!session) {
       showNotice("A new conversation could not be started there, so the handed-off prompt was dropped.")
-      return false
+      return { error: `A new conversation could not be started in ${request.directory}.` }
     }
     const text = request.query
     const files = handoffFiles(request)
-    if (text || files.length) await sendMessage(text, files)
-    return true
+    if (text || files.length) {
+      try {
+        await sendMessage(text, files)
+      } catch (cause) {
+        return { sessionID: session.id, error: cause instanceof Error ? cause.message : String(cause) }
+      }
+    }
+    return { sessionID: session.id }
   }
 
   /**
@@ -341,17 +349,17 @@ export function useApp() {
   async function startHandoffInBackground(
     client: NonNullable<typeof connection.client.value>,
     request: StudioHandoff,
-  ): Promise<boolean> {
+  ): Promise<StudioHandoffResult> {
     const directory = request.directory
     // An archived project's folder is gone, so there is nowhere to run it.
     if (projects.isArchived(directory)) {
       showNotice(`${directory} is archived — its folder no longer exists, so the handed-off prompt was dropped.`)
-      return false
+      return { error: `${directory} is archived — its folder no longer exists.` }
     }
     if (await server.locationMissing(client, directory)) {
       projects.markMissing(directory)
       showNotice(`${directory} no longer exists — its past conversations stay listed, but nothing new can run there.`)
-      return false
+      return { error: `${directory} no longer exists.` }
     }
     projects.clearMissing(directory)
 
@@ -361,16 +369,22 @@ export function useApp() {
     let session: SessionInfo | null
     try {
       session = await client.createSession(
-        { agent: server.agent, model: model ?? undefined, location: { directory } },
+        {
+          ...(request.title ? { title: request.title } : {}),
+          agent: server.agent,
+          model: model ?? undefined,
+          location: { directory },
+        },
         { directory },
       )
     } catch (cause) {
-      showNotice(`A new conversation could not be started in ${directory}: ${cause instanceof Error ? cause.message : String(cause)}`)
-      return false
+      const error = cause instanceof Error ? cause.message : String(cause)
+      showNotice(`A new conversation could not be started in ${directory}: ${error}`)
+      return { error }
     }
     if (!session) {
       showNotice(`A new conversation could not be started in ${directory}, so the handed-off prompt was dropped.`)
-      return false
+      return { error: `A new conversation could not be started in ${directory}.` }
     }
 
     // The all-projects list also takes the row from its `session.created` event,
@@ -391,11 +405,12 @@ export function useApp() {
           directory,
         )
       } catch (cause) {
-        showNotice(`The handed-off prompt could not be sent: ${cause instanceof Error ? cause.message : String(cause)}`)
-        return false
+        const error = cause instanceof Error ? cause.message : String(cause)
+        showNotice(`The handed-off prompt could not be sent: ${error}`)
+        return { sessionID: session.id, error }
       }
     }
-    return true
+    return { sessionID: session.id }
   }
 
   async function openProject(directory: string): Promise<boolean> {
@@ -578,7 +593,7 @@ export function useApp() {
    * model tag does, through `openHandoff`. Selecting the conversation publishes
    * its own model to the picker, so the prompt that follows runs on it.
    */
-  async function newChat(model: ModelRef | null = server.defaultModel.value) {
+  async function newChat(model: ModelRef | null = server.defaultModel.value, title?: string) {
     const client = connection.client.value
     if (!client) return null
     // An archived project's folder is gone, so there is nowhere to run a new
@@ -586,7 +601,7 @@ export function useApp() {
     if (projects.isArchived(server.directory.value)) return null
     const session = await sessions.create(
       client,
-      { agent: server.agent, model: model ?? undefined },
+      { ...(title ? { title } : {}), agent: server.agent, model: model ?? undefined },
       server.directory.value,
     )
     if (server.directory.value) {

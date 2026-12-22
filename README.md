@@ -110,19 +110,28 @@ reorganises it around projects instead of conversations:
   brings the window forward, switches to that
   project and opens a new conversation with the prompt already sent. The older
   `?directory=…&query=…` form carries text; a JSON body
-  (`{directory, text, files:[{mime, name, dataUrl, mention}], model?, background?}`)
+  (`{directory, text, title?, files:[{mime, name, dataUrl, mention}], model?, background?}`)
   also carries pictures, each anchored into the text by its mention, so a
-  launcher can hand over a prompt with images between its words. `model` names
-  what the conversation runs on, as `{providerID, id, variant?}`, where
-  `variant` is the reasoning effort that model offers; left out, it starts on
-  the app's default model, and a model this catalogue no longer offers is
-  dropped in favour of that default (as is a variant the model does not still
-  offer). `background: true` (or `?background=1`)
-  delivers the same prompt without raising the window or moving the studio: the
-  new conversation starts and turns up in the sidebar, while the project and
-  conversation on screen stay put. That is what x11launch's Ctrl+Enter uses; its
-  Enter takes the screen. The reply `202` means the request was taken, not that
-  the turn has finished.
+  launcher can hand over a prompt with images between its words. `title` names
+  the new conversation. `model` names what the conversation runs on, as
+  `{providerID, id, variant?}`, where `variant` is the reasoning effort that
+  model offers; left out, it starts on the app's default model, and a model this
+  catalogue no longer offers is dropped in favour of that default (as is a
+  variant the model does not still offer). `background: true` (or
+  `?background=1`) delivers the same prompt without raising the window or
+  moving the studio: the new conversation starts and turns up in the sidebar,
+  while the project and conversation on screen stay put. That is what
+  x11launch's Ctrl+Enter uses; its Enter takes the screen. The reply `202`
+  means the request was taken — its JSON carries the new `sessionID` once the
+  conversation exists — not that the turn has finished; a failed creation
+  answers with an error instead.
+- **Handoff from the command line** — `studio-handoff --to DIR --title TITLE
+  --prompt-file prompt.md` wraps the loopback endpoint: it prints the new
+  session id (or `--json` for the full result), accepts `--background`, `--model
+  provider/id[#variant]` and `--endpoint URL`, and when Studio is not running it
+  falls back to creating the session and queueing the prompt through the
+  OpenCode API, so the conversation is waiting when Studio opens next. The
+  script lives at `scripts/handoff.mjs` and is linked as `studio-handoff`.
 - **Offering its models** — the same endpoint answers `GET /models` with the
   models starred in the picker (each with the catalogue's name, its provider's
   and the `variants` effort levels it offers), plus the model a new conversation
@@ -137,6 +146,14 @@ reorganises it around projects instead of conversations:
   no window is running, the panel starts the app with `KPS_OPEN_SESSION=<id>` in
   its environment and the id is added to the URL as `?session=<id>` for the
   first load.
+- **Email approval** — an agent about to send email calls its `send_email`
+  tool instead of Gmail's direct send. The tool opens an editable approval card
+  in the originating conversation — From (`laci@monda.hu`), To, Cc, Bcc,
+  Subject, Body, and optional attachment paths — with **Approve & Send** and
+  **Reject** buttons. Nothing leaves the machine until the card is approved, the
+  approved field values are authoritative, and the pending/sent/rejected
+  outcome stays in the conversation across reloads. See
+  [Email approval](#email-approval).
 
 Chat and diffs share the centre pane: opening a diff replaces the conversation
 until you go back (the `←` button or `Esc`).
@@ -187,7 +204,8 @@ local ports and shows the instance picker — `4097` first, then the legacy
 automatically.
 
 Other scripts: `npm run dev` (Vite only, for UI work in a browser),
-`npm run typecheck`, `npm run preview`.
+`npm run typecheck`, `npm test` (Node tests for the email-approval contract,
+MIME builder and mocked Gmail send), `npm run preview`.
 
 ## Configuration
 
@@ -395,6 +413,10 @@ public/
                      `npm run icon`; the tab cannot reach outside the web root)
 scripts/
   dev.mjs            Starts Vite, waits for the port, then launches Electron
+  handoff.mjs        `studio-handoff` CLI for starting a conversation over the loopback API
+  email-approval.mjs Approved-email MIME builder and Gmail sender, reusing the Gmail MCP OAuth files
+  email-approval-plugin.ts  opencode plugin registering the `send_email` approval tool
+  email-approval.test.mjs   Node tests for the approval contract, MIME and mocked Gmail send
 src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
   api/desktop.ts     Typed access to the preload bridge
   stores/projects.ts One newest conversation per project, plus the recent list attention rolls up
@@ -415,6 +437,7 @@ src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
   api/search.ts      Client for the in-process hybrid search
   utils/mentions.ts  Splits a prompt at its file mentions, for inline pictures
   utils/sessionTree.ts  The sidebar's conversation list as a tree, parents with their subagent sessions under them
+  utils/emailApproval.ts  Shared email-approval form contract, validation and history parsing
   components/
     AppTooltip.vue        The app's own tooltip: a label with its shortcut drawn as key chips
     ChatsPanel.vue        The split sidebar: all projects' chats above, the open project's below as a tree with its subagent sessions
@@ -432,6 +455,8 @@ src/                 Renderer (Vue 3 app inherited from opencode-web-chat)
     WindowResizeHandles.vue  Edge grips, since a frameless window has no border
     ImageLightbox.vue     A conversation image, fitted or at 1:1
     DiffOverview.vue      The diff's change map
+    EmailApprovalCard.vue Live editable email approval form with Approve & Send / Reject
+    PartEmailApproval.vue Pending/sent/rejected email-approval record in the thread
   utils/diff.ts      Unified-diff parsing and split-view alignment
   utils/fuzzy.ts     Subsequence matching for the incremental filters
   utils/highlight.ts Syntax highlighting for the diff and file views
@@ -542,6 +567,48 @@ Two consequences of dropping the frame are handled explicitly:
   the standard editing and window shortcuts (Cmd+C/V/W/Q). With no menu there is
   no reload or devtools accelerator either; for development, attach to the
   renderer with `--remote-debugging-port`.
+
+## Email approval
+
+The email workflow is split between an opencode tool and this app, joined by
+opencode's own pending-form API:
+
+- **The tool** — `scripts/email-approval-plugin.ts` (loaded by the local
+  `~/.config/opencode/plugin/email-approval.ts` wrapper) registers `send_email`.
+  It normalizes the agent's draft into a pending form on the calling session,
+  marks the form's metadata as `email-approval`, and waits for the answer. It
+  supports From, To, Cc, Bcc, Subject, Body and optional absolute attachment
+  paths (plus an optional `threadId` for replying in a Gmail thread).
+- **The widget** — `EmailApprovalCard.vue` draws that form in the conversation
+  dock as a compact read-only draft by default, with an **Edit** pencil button
+  that opens the separate editable input for every field, plus **Approve & Send**
+  / **Reject** buttons. Unsaved edits are kept in `localStorage` per form id, so
+  a reload does not lose them. The question keyboard shortcuts never act on an
+  email approval: its own buttons carry the `Ctrl`+`Enter` (Approve & Send) and
+  `Ctrl`+`N` (Reject) badges and handle them while it is the active form, leaving
+  ordinary text shortcuts inside its fields alone. Rejecting or stopping the
+  turn withdraws the form and sends nothing.
+- **Sending and history** — only an approved answer reaches the sender
+  (`scripts/email-approval.mjs`), which reuses the Gmail MCP's OAuth client
+  (`~/.config/gmail-mcp/gcp-oauth.keys.json` and `credentials.json`, refreshing
+  and saving the token as the MCP itself does) and sends through Gmail for
+  `laci@monda.hu`. The tool's result metadata carries the approved fields and
+  `sent` / `rejected` / `failed` outcome, which `PartEmailApproval.vue` draws in
+  the thread — the pending card lives in the dock, and the settled record
+  survives reloads because it is part of the opencode message. The current
+  From address is constrained to `laci@monda.hu`; a missing file or an
+  over-limit attachment (18 MB total) fails before sending.
+- **Enforcement** — `gmail_send_message` is denied in
+  `~/.config/opencode/opencode.jsonc`, and `~/.config/opencode/AGENTS.md` tells
+  agents that `send_email` is the only outbound-mail path. Gmail reads
+  (`gmail_list_*`, `gmail_get_*`) stay allowed.
+
+The plugin wrapper imports the tool from this repository, so the source stays
+versioned and testable with the studio. No extra Gmail login is needed: it uses
+the same OAuth credentials as the existing Gmail MCP; if those are missing or
+revoked, re-authenticate the Gmail MCP in the usual way. If Studio is closed,
+the pending approval form simply waits on the opencode server until the window
+opens.
 
 ## Conversation state and attention
 
@@ -767,10 +834,10 @@ browser's plain title box.
 | `Ctrl`+`T` | Open a new blank tab in the system browser and bring it to the front |
 | `Ctrl`+`↑` / `Ctrl`+`↓` | Switch to the previous / next conversation in the open project |
 | `Ctrl`+`PageUp` / `Ctrl`+`PageDown` | Switch to the previous / next conversation in the all-projects list |
-| `Ctrl`+`Y` / `Ctrl`+`N` | Yes / No on a pending yes/no question (boolean or two options), permission, or confirmation |
+| `Ctrl`+`Y` / `Ctrl`+`N` | Yes / No on a pending yes/no question (boolean or two options), permission, or confirmation (`Ctrl`+`N` also rejects a pending email approval) |
 | `Alt`+`1`…`9` | Pick option 1–9 of the active question (permission: Allow once / Always allow / Deny) |
 | `Ctrl`+`1`…`9` | Pick question 1–9 in a multi-question form, or option 1–9 when it has one question |
-| `Ctrl`+`Enter` | Submit a question with multiple-choice or browser-step fields |
+| `Ctrl`+`Enter` | Submit a question with multiple-choice or browser-step fields, or Approve & Send a pending email approval |
 | `Alt`+`P` | Open the searchable project switcher (as `Ctrl`+`R` does) |
 | `Alt`+`A` | Jump to the first conversation that needs you (blocked or unread finish) |
 | `Alt`+`S` | Focus the all-projects chat list (arrow keys + `Enter`) |

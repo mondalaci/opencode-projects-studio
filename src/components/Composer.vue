@@ -33,6 +33,7 @@ import {
   type SlashCommand,
 } from "@/utils/slash"
 import { acceptsText, answerFromText, visibleFields } from "@/utils/form"
+import { isEmailApprovalForm } from "@/utils/emailApproval"
 
 const app = useApp()
 const { sending, isBusy, awaitingUser, pendingForms } = app.chat
@@ -72,9 +73,12 @@ const attachmentsUnsupported = () =>
  * here, so a question waiting on one turns the composer into its input.
  */
 const answerableForm = computed(() =>
-  pendingForms.value.find((form) => visibleFields(form).some(acceptsText)),
+  pendingForms.value.find((form) => !isEmailApprovalForm(form) && visibleFields(form).some(acceptsText)),
 )
-const placeholder = computed(() => (answerableForm.value ? "Type your answer…" : ""))
+const emailApprovalPending = computed(() => pendingForms.value.some(isEmailApprovalForm))
+const placeholder = computed(() =>
+  answerableForm.value ? "Type your answer…" : emailApprovalPending.value ? "Review the email approval above…" : "",
+)
 
 /* ---------------------------- slash commands ----------------------------- */
 

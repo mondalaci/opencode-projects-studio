@@ -20,7 +20,9 @@ import PartMessageCompose from "./PartMessageCompose.vue"
 import PartReasoning from "./PartReasoning.vue"
 import PartTool from "./PartTool.vue"
 import PartQuestion from "./PartQuestion.vue"
+import PartEmailApproval from "./PartEmailApproval.vue"
 import { isFinishedQuestion } from "@/utils/question"
+import { isFinishedEmailApproval } from "@/utils/emailApproval"
 
 const props = defineProps<{
   message: SessionMessage
@@ -367,6 +369,9 @@ function isCompose(block: AssistantToolBlock): boolean {
               <!-- A settled question keeps the card that asked it, with what was
                    picked; while it is pending the dock draws it live. -->
               <PartQuestion v-else-if="isFinishedQuestion(part)" :block="part" />
+              <!-- A settled email approval keeps its record in the thread; while
+                   it is pending the dock carries the draft and its editor. -->
+              <PartEmailApproval v-else-if="isFinishedEmailApproval(part)" :block="part" />
               <PartTool v-else :block="part" />
             </template>
           </template>
