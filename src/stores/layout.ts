@@ -3,8 +3,9 @@ import { ref } from "vue"
 /**
  * Layout state for the source-control panel.
  *
- * The panel is always visible — it is part of the studio's identity — so only its
- * width is a preference worth remembering.
+ * The panel is shown whenever the window has room for it — it is part of the
+ * studio's identity — so only its width is a preference worth remembering. On a
+ * tight window it collapses before the chat sidebar does.
  */
 
 const WIDTH_KEY = "opencode-projects-studio.scm-width"

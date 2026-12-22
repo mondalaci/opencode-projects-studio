@@ -3,13 +3,15 @@ import { computed } from "vue"
 import { ArrowLeft } from "lucide-vue-next"
 import { splitPath } from "@/utils/diff"
 import AppTooltip from "./AppTooltip.vue"
+import WindowControls from "./WindowControls.vue"
 
 /**
  * Header for whatever the centre pane is showing (a diff, or a file).
  *
- * The source-control panel is always visible, so this strip is never the
- * right-hand end of the window and carries no window buttons. Callers add their
- * own badges and actions through the two slots.
+ * While the source-control panel is shown, its header is the right-hand end of
+ * the window and owns the window buttons. On a narrow window the panel collapses
+ * and the buttons move here. Callers add their own badges and actions through
+ * the two slots.
  */
 const props = defineProps<{ path: string; closeTitle?: string }>()
 const emit = defineEmits<{ (event: "close"): void }>()
@@ -31,6 +33,9 @@ const dir = computed(() => splitPath(props.path).dir)
       <slot name="path-extra" />
     </div>
     <slot name="actions" />
+    <div class="fallback-controls">
+      <WindowControls />
+    </div>
   </header>
 </template>
 
@@ -66,5 +71,14 @@ const dir = computed(() => splitPath(props.path).dir)
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.fallback-controls {
+  display: none;
+  flex: none;
+}
+@media (max-width: 1200px) {
+  .fallback-controls {
+    display: flex;
+  }
 }
 </style>

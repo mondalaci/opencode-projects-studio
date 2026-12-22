@@ -267,8 +267,9 @@ function parts(path: string) {
         <ArrowUp :size="11" />{{ unpushed.count }}
       </span>
       <span class="head-spacer"></span>
-      <!-- The panel cannot be hidden, so its header is always the rightmost
-           strip of the window: that is where the window buttons live. -->
+      <!-- While the panel is shown its header is the rightmost strip of the
+           window: that is where the window buttons live. On a narrow window the
+           panel collapses and the buttons move to the centre pane's header. -->
       <WindowControls />
     </header>
 

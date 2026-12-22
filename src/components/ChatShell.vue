@@ -6,6 +6,7 @@ import type { AssistantMessage } from "@/api/types"
 import Sidebar from "./Sidebar.vue"
 import SourceControl from "./SourceControl.vue"
 import Splitter from "./Splitter.vue"
+import WindowControls from "./WindowControls.vue"
 import DiffViewer from "./DiffViewer.vue"
 import MessageThread from "./MessageThread.vue"
 import Composer from "./Composer.vue"
@@ -542,6 +543,11 @@ onBeforeUnmount(() => {
               <Hash v-else :size="16" />
             </button>
           </AppTooltip>
+          <!-- When the source-control panel collapses on a narrow window its
+               header leaves with it, so the window buttons move here. -->
+          <div class="fallback-controls">
+            <WindowControls />
+          </div>
         </header>
 
         <FindBar v-if="findOpen" />
@@ -616,6 +622,23 @@ onBeforeUnmount(() => {
   height: 100%;
   display: flex;
 }
+/* The right panel gives way first: below this width the two panels together
+   would squeeze the conversation. Its header carries the window buttons, so
+   those move to the centre pane's header while the panel is collapsed. */
+.fallback-controls {
+  display: none;
+  flex: none;
+}
+@media (max-width: 1200px) {
+  .scm-host,
+  .scm-splitter {
+    display: none;
+  }
+  .fallback-controls {
+    display: flex;
+  }
+}
+/* The left sidebar gives way second, only when the window is tighter still. */
 @media (max-width: 720px) {
   .sidebar-host {
     display: none;
@@ -631,15 +654,8 @@ onBeforeUnmount(() => {
   .shell.searching .sidebar-host :deep(.sidebar) {
     width: 100%;
   }
-  /* The panel would leave no room for the conversation on a narrow window. */
-  .scm-host,
-  .scm-splitter {
-    display: none;
-  }
-}
-/* The sidebar's separator goes with it: a lone band at the window's edge would
-   be a handle to nothing. */
-@media (max-width: 720px) {
+  /* The sidebar's separator goes with it: a lone band at the window's edge
+     would be a handle to nothing. */
   .sidebar-splitter {
     display: none;
   }
@@ -652,6 +668,9 @@ onBeforeUnmount(() => {
   background: var(--bg);
   /* The find bar floats over the conversation, anchored to this pane. */
   position: relative;
+  /* The header asks how much room the centre pane has, not the window: at the
+     same window width the sidebars changing leave the title a different share. */
+  container: pane / inline-size;
 }
 .topbar {
   position: relative;
@@ -729,6 +748,25 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
+}
+/* When the centre pane is tight, the project and conversation title move to a
+   row of their own below the stats and controls, where they have the full width
+   instead of being ellipsised to a few characters beside them. */
+@container pane (max-width: 820px) {
+  .topbar {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    padding: 6px 16px 8px;
+  }
+  .stats {
+    margin-right: auto;
+  }
+  .topbar .heading {
+    order: 2;
+    flex: 1 0 100%;
+    padding-top: 2px;
+  }
 }
 .stat {
   cursor: default;
