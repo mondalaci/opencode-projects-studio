@@ -69,6 +69,17 @@ export function requestPromptStep(which: "up" | "down") {
   promptSteps[which] += 1
 }
 
+/**
+ * Test trigger for the new-reply wave. The wave normally plays by itself when
+ * an assistant reply finishes while the reader is above the end of the thread;
+ * this counter lets the test shortcut play it on demand.
+ */
+export const replyWaveTest = ref(0)
+
+export function requestReplyWaveTest() {
+  replyWaveTest.value += 1
+}
+
 /** Key codes (layout/modifier independent) for the shortcuts. */
 export const shortcutKeys = {
   model: "KeyM",
@@ -108,6 +119,11 @@ export const shortcutKeys = {
    */
   promptUp: "ArrowUp",
   promptDown: "ArrowDown",
+  /**
+   * `W` for wave: plays the new-reply wave on demand, so the animation can be
+   * checked without waiting for a reply to finish while scrolled away.
+   */
+  testReplyWave: "KeyW",
 } as const
 
 /** The two answer chords shared by the question dock and modal confirmations. */

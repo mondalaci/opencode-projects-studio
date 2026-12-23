@@ -6,16 +6,87 @@ import MessageItem from "./MessageItem.vue"
 import Caret from "./Caret.vue"
 import Spinner from "./Spinner.vue"
 import ThreadPrompts from "./ThreadPrompts.vue"
+import ReplyWave from "./ReplyWave.vue"
 import { useChat } from "@/stores/chat"
 import { compactReading } from "@/stores/reading"
 import { collapsedTurns, stepSummary } from "@/utils/compact"
 import { findJumpRequest } from "@/stores/find"
+import { replyWaveTest } from "@/stores/shortcuts"
 
 const { messages, conversation, loading, currentSessionID, scrollToBottomRequest, contentBelow, pendingForms, pendingPermissions, isBusy, awaitingUser, turnAnchor } = useChat()
 
 const viewport = ref<HTMLElement | null>(null)
 const content = ref<HTMLElement | null>(null)
 const pinned = ref(true)
+
+/** Bumped whenever the new-reply wave should play from the start. */
+const waveTrigger = ref(0)
+
+function playReplyWave() {
+  waveTrigger.value += 1
+}
+
+// The test shortcut plays the same wave on demand, wherever the thread is.
+watch(replyWaveTest, playReplyWave)
+
+/**
+ * Completed assistant replies already seen in this conversation, so only the
+ * moment a reply finishes counts as news. Opening a conversation, switching to
+ * another one or coming back from a diff fills this with what was already
+ * completed: those replies are history, not something that just arrived below
+ * the reader.
+ */
+const knownCompleted = new Set<string>()
+let knownCompletedSession: string | null = currentSessionID.value
+
+function seedCompletedReplies() {
+  knownCompletedSession = currentSessionID.value
+  knownCompleted.clear()
+  for (const message of messages.value) {
+    if (message.type === "assistant" && message.time?.completed) knownCompleted.add(message.id)
+  }
+}
+
+function hasReplyText(message: SessionMessage): boolean {
+  return (
+    message.type === "assistant" &&
+    message.content.some((block) => block.type === "text" && block.text.trim().length > 0)
+  )
+}
+
+/**
+ * When a reply with text finishes while the reader is above the end of the
+ * thread, play the green wave from below. A step that ends mid-turn counts too:
+ * it is still a reply that landed out of view, and the final answer will bring
+ * the wave again if the reader is still reading back.
+ */
+function noteCompletedReplies() {
+  if (currentSessionID.value !== knownCompletedSession) {
+    seedCompletedReplies()
+    return
+  }
+  const fresh: SessionMessage[] = []
+  for (const message of messages.value) {
+    if (message.type === "assistant" && message.time?.completed && !knownCompleted.has(message.id)) {
+      fresh.push(message)
+    }
+  }
+  for (const message of messages.value) {
+    if (message.type === "assistant" && message.time?.completed) knownCompleted.add(message.id)
+  }
+  if (loading.value || !fresh.length || pinned.value) return
+  if (fresh.some(hasReplyText)) playReplyWave()
+}
+
+watch(
+  () =>
+    messages.value
+      .filter((message) => message.type === "assistant" && message.time?.completed)
+      .map((message) => message.id)
+      .join("\u0000"),
+  noteCompletedReplies,
+  { flush: "post" },
+)
 
 /**
  * Where the reader left each conversation: the message they had at the top of
@@ -712,6 +783,7 @@ onBeforeUnmount(() => {
 
 watch(loading, (value) => {
   if (!value) {
+    seedCompletedReplies()
     void restoreScroll()
     // The frame after, as on mount: the rows around the place the reader is put
     // back on were laid out from an estimated height until they were on screen,
@@ -752,6 +824,8 @@ watch(
     if (!place || place.pinned) armFollow()
     else disarmFollow()
     opened.value = new Set(place?.opened ?? [])
+    knownCompletedSession = id
+    knownCompleted.clear()
     followed = null
     lastTop = 0
     returned = 0
@@ -792,6 +866,7 @@ onMounted(() => {
   if (!place || place.pinned) armFollow()
   else disarmFollow()
   if (place) opened.value = new Set(place.opened)
+  seedCompletedReplies()
   void restoreScroll()
   requestAnimationFrame(() => void restoreScroll())
 })
@@ -856,6 +931,8 @@ onMounted(() => {
         </div>
       </template>
     </div>
+
+    <ReplyWave :trigger="waveTrigger" />
 
     <ThreadPrompts :body="viewport" :content="content" :ids="promptIDs" />
   </div>

@@ -26,7 +26,7 @@ import { startFilter, stopFilter } from "@/stores/filter"
 import { useGit } from "@/stores/git"
 import { useAttention } from "@/stores/attention"
 import { attachments, draft, requestComposerFocus } from "@/stores/draft"
-import { openRequests, requestOpen, requestPromptStep, setHeldModifier, shortcutKeys, togglePronunciation } from "@/stores/shortcuts"
+import { openRequests, requestOpen, requestPromptStep, requestReplyWaveTest, setHeldModifier, shortcutKeys, togglePronunciation } from "@/stores/shortcuts"
 import { openProjectPicker, toggleProjectPicker } from "@/stores/projectPicker"
 import { searchOpen, openSearch, focusSearch } from "@/stores/search"
 import { findOpen, openFind, closeFind } from "@/stores/find"
@@ -405,6 +405,10 @@ function onKeyDown(event: KeyboardEvent) {
     case shortcutKeys.focusChat:
       event.preventDefault()
       requestComposerFocus()
+      break
+    case shortcutKeys.testReplyWave:
+      event.preventDefault()
+      requestReplyWaveTest()
       break
     default:
       break

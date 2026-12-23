@@ -849,6 +849,7 @@ browser's plain title box.
 | `Alt`+`D` | Toggle dark / light mode |
 | `Alt`+`X` | Stop the current turn |
 | `Alt`+`↑` / `Alt`+`↓` | Jump to your previous / next message in the conversation |
+| `Alt`+`W` | Test the new-reply wave animation (it normally plays by itself when an assistant reply finishes while you are scrolled above it) |
 | `Esc` | Close the open diff or search page, or clear a sidebar filter (ending a Ctrl+P preview) |
 
 The source-control filter narrows its list as you type (subsequences work: `kwchat`
