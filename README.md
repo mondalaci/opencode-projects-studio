@@ -389,8 +389,9 @@ electron/
   notifications.cjs  Desktop notification popup and click-to-focus
   git.cjs            Git plumbing: repo detection, status, sub-repositories,
                      diff, stage/unstage
-  files.cjs          Workspace file listing for quick open, and reading the file a
-                     reply links to (which may sit outside the project)
+  files.cjs          Workspace file listing, reading media for the file view, and
+                     resolving the file a reply links to for the OS opener
+                     (which may sit outside the project)
   opencode-db.cjs    Project deletion, straight in opencode's own SQLite database
   runtime-config.cjs Read/write of opencode-projects-studio.json (hideProjects,
                      privateProjects, toggleWindowShortcut) and the
@@ -804,14 +805,12 @@ The choice is application-wide rather than per conversation: it is how the reade
 likes to read, which does not change with the project.
 
 A link in a conversation that names a file on this machine — the plan a reply
-wrote to the artifacts tree, a path in the project — opens it in the studio
-rather than in the browser. The file takes the centre pane, read-only, and `Esc`
-or the arrow in its header brings the conversation back. A markdown file is
-drawn as the document it is, headings and links included, and a link inside it
-opens the next file the same way. A picture the document names relative to
-itself — beside it or up a directory — is read from the document's own folder
-and drawn inline. Only a link that leaves this machine — an `http(s)` URL, a
-mail link — still goes to the OS browser.
+wrote to the artifacts tree, a path in the project, a generated PDF — opens it
+with the system's default application (`xdg-open` on Linux) rather than in the
+browser or the studio's inline viewer, which cannot render most file types. A
+relative link resolves against the open project, while an absolute or
+`~`-anchored path names the file as written. Links that leave this machine — an
+`http(s)` URL, a mail link — still go to the OS browser.
 
 ## Keyboard shortcuts
 
@@ -1039,12 +1038,11 @@ in the log, because settings will not persist for that run.
   An `http(s)` URL always opens in the OS browser, never inside the window: a
   left click, a middle click and a `target="_blank"` all end up at
   `shell.openExternal`. A path to a file on this machine — absolute, anchored at
-  `~`, `file:` or relative to the open project — opens in the studio's read-only
-  file view instead, since the app is served over loopback HTTP and a path on
-  that origin is not a page. A file there that is a picture, a sound or a video
-  is shown or played rather than reported as binary: a reply that links the TTS
-  samples it made is meant to be listened to. A same-origin navigation is let
-  through, because a reload arrives as one.
+  `~`, `file:` or relative to the open project — is handed to the OS default
+  application (`xdg-open` on Linux) through `shell.openPath`, since the app is
+  served over loopback HTTP and a path on that origin is not a page; the inline
+  file view remains the fallback when the desktop bridge is absent. A same-origin
+  navigation is let through, because a reload arrives as one.
 - If `ELECTRON_RUN_AS_NODE` is set in the environment, Electron behaves as plain
   Node; `npm run app:dev` clears it for the child process, and the main process
   exits with an explanatory message if it is still set.

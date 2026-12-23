@@ -42,6 +42,8 @@ const filesApi = {
   read: (request) => ipcRenderer.invoke("files:read", request),
   /** A media file — image, sound, video — as a data URL the viewer can show. */
   preview: (request) => ipcRenderer.invoke("files:preview", request),
+  /** Open a link's file with the system default application. */
+  open: (request) => ipcRenderer.invoke("files:open", request),
   /** An image a reply points at by absolute path, as a data URL. */
   image: (absolute) => ipcRenderer.invoke("files:image", absolute),
 }

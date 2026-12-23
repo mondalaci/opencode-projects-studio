@@ -225,6 +225,31 @@ async function read(dir, target) {
 }
 
 /**
+ * Resolve a file link to the path the OS opener should be handed.
+ *
+ * A relative path is scoped to the project the same way `read` scopes it, while
+ * an absolute path or `~`-anchored one names the file as written, since a reply
+ * links artifacts outside every project. The file has to exist: handing a
+ * missing path to `xdg-open` fails silently as a desktop error rather than at
+ * the link that pointed nowhere.
+ */
+async function openTarget(dir, target) {
+  if (typeof dir !== "string" || typeof target !== "string" || !target) {
+    return { ok: false, error: "Invalid path" }
+  }
+  const full = await resolveTarget(dir, target)
+  if (!full) return { ok: false, error: "Path is outside the project" }
+  try {
+    const stat = await fs.stat(full)
+    if (stat.isDirectory()) return { ok: false, error: "That path is a directory" }
+    if (!stat.isFile()) return { ok: false, error: "Not a file" }
+  } catch {
+    return { ok: false, error: "File not found" }
+  }
+  return { ok: true, path: full }
+}
+
+/**
  * A file's bytes as a data URL, with the kind its MIME type names.
  *
  * A data URL is the shape a page can show without a URL of its own: the studio
@@ -322,4 +347,4 @@ async function image(absolute) {
   return mediaDataUrl(file, stat, mime)
 }
 
-module.exports = { list, read, preview, image, MAX_FILE_BYTES, MAX_IMAGE_BYTES, MAX_MEDIA_BYTES }
+module.exports = { list, read, preview, image, openTarget, MAX_FILE_BYTES, MAX_IMAGE_BYTES, MAX_MEDIA_BYTES }

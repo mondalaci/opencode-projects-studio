@@ -463,6 +463,14 @@ function registerIpc() {
   ipcMain.handle("files:read", (_event, payload) => files.read(payload?.dir, payload?.path))
   // A file the view draws rather than lists: an image, a sound, a video.
   ipcMain.handle("files:preview", (_event, payload) => files.preview(payload?.dir, payload?.path))
+  // Open a file a reply links with the system default application (xdg-open on
+  // Linux), resolved against the project when the link is relative.
+  ipcMain.handle("files:open", async (_event, payload) => {
+    const target = await files.openTarget(payload?.dir, payload?.path)
+    if (!target.ok) return target
+    const error = await shell.openPath(target.path)
+    return error ? { ok: false, error } : { ok: true, path: target.path }
+  })
   // An image a reply points at by absolute path, for the thread to show.
   ipcMain.handle("files:image", (_event, absolute) => files.image(absolute))
 

@@ -44,9 +44,9 @@ const server = useServer()
  * writes when it links the plan it left in the artifacts tree — is a path on the
  * app's own origin. Left to the browser, the click asked the static server for
  * that path, the server answered with the app shell, and the studio reopened on
- * its first conversation. Such a path names a file here, not a page, so it is
- * opened in the file view; a relative link is a file in the open project too,
- * since nothing in the app's own tree is addressed by one.
+ * its first conversation. Such a path names a file here, not a page, so the
+ * click hands it to the OS default application; a relative link is a file in
+ * the open project too, since nothing in the app's own tree is addressed by one.
  *
  * `file://` is the other shape a local path is written in, and `~/…` — how a
  * reply names the artifacts tree most often — is read by the main process,
@@ -72,9 +72,10 @@ function localFile(href: string): string | null {
 
 /**
  * A click inside the rendered markdown: an image enlarges, a linked conversation
- * opens in the thread's place, a linked local file opens in the read-only file
- * view, and everything else — a URL, a mail link — keeps the browser's own
- * click, so the main process can hand it to the OS browser as it always has.
+ * opens in the thread's place, a linked local file opens with the system's
+ * default application (xdg-open on Linux), and everything else — a URL, a mail
+ * link — keeps the browser's own click, so the main process can hand it to the
+ * OS browser as it always has.
  */
 function onClick(event: MouseEvent) {
   const target = event.target as HTMLElement | null
@@ -97,7 +98,14 @@ function onClick(event: MouseEvent) {
   const path = localFile(href)
   if (!path) return
   event.preventDefault()
-  void fileViewer.open(server.directory.value, path)
+  const open = desktopBridge()?.files?.open
+  if (!open) {
+    void fileViewer.open(server.directory.value, path)
+    return
+  }
+  void open({ dir: server.directory.value ?? "", path }).then((result) => {
+    if (!result.ok && result.error) console.warn(`[markdown] could not open ${path}: ${result.error}`)
+  })
 }
 
 /**
@@ -491,21 +499,6 @@ function resolveImages() {
   }
 }
 
-/**
- * Tell a file link from a web one on hover.
- *
- * A path does not look like something that opens inside the app rather than in
- * the browser, so the local ones say so. The title is only a hint: the click is
- * what decides, and it re-reads the href rather than trusting this.
- */
-function decorateLinks() {
-  if (!root.value) return
-  for (const anchor of root.value.querySelectorAll<HTMLAnchorElement>("a[href]")) {
-    if (!localFile(anchor.getAttribute("href") ?? "")) continue
-    anchor.title ||= "Open in the studio"
-  }
-}
-
 /* ---------------------------------- Mermaid --------------------------------- */
 
 let mermaidPromise: Promise<typeof import("mermaid").default> | null = null
@@ -611,7 +604,6 @@ function renderAll() {
   highlight()
   decorateCode()
   decorateTables()
-  decorateLinks()
   resolveImages()
   void renderMermaid()
   renderPronunciation()

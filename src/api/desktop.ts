@@ -167,6 +167,14 @@ export interface FilePreviewResult {
   size?: number
 }
 
+/** The outcome of handing a linked file to the OS default application. */
+export interface FileOpenResult {
+  ok: boolean
+  error?: string
+  /** The resolved absolute path that was opened. */
+  path?: string
+}
+
 /**
  * Desktop attention: the popup for a conversation that wants a human.
  *
@@ -199,6 +207,12 @@ export interface DesktopFilesApi {
    * `read` resolves it; a file without a known preview format is refused.
    */
   preview(request: { dir: string; path: string }): Promise<FilePreviewResult>
+  /**
+   * Open a linked file with the OS default application (`xdg-open` on Linux).
+   * The path is resolved as `read` resolves it, so a relative link lands on its
+   * project file.
+   */
+  open(request: { dir: string; path: string }): Promise<FileOpenResult>
   /** An image a reply points at by absolute path, as a data URL. */
   image(absolute: string): Promise<FileImageResult>
 }
