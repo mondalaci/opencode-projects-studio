@@ -30,10 +30,11 @@ export const openRequests = reactive({
   chats: 0,
   integrations: 0,
   attention: 0,
+  photos: 0,
 })
 
 export function requestOpen(
-  which: "model" | "sessions" | "effort" | "tools" | "chats" | "integrations" | "attention",
+  which: "model" | "sessions" | "effort" | "tools" | "chats" | "integrations" | "attention" | "photos",
 ) {
   if (which === "model") modelProviderFilter.value = null
   openRequests[which] += 1
@@ -97,6 +98,12 @@ export const shortcutKeys = {
   search: "KeyF",
   effort: "KeyE",
   tools: "KeyT",
+  /**
+   * `I` for image: the Google Photos picker on the composer. It keeps the
+   * Ctrl layer and adds Shift because Ctrl+I is a text-formatting chord in
+   * editors and browsers, while Ctrl+Shift+I is the image picker's own.
+   */
+  photos: "KeyI",
   pronounce: "KeyV",
   /**
    * `D` for dark mode: the toggle swaps the two themes, and the letter names what

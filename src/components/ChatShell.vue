@@ -303,6 +303,15 @@ function onKeyDown(event: KeyboardEvent) {
       else void cycleSession(event.code === "ArrowDown" ? 1 : -1)
       return
     }
+    // Ctrl+Shift+I opens the Google Photos picker for the composer. The Shift is
+    // part of the chord — Ctrl+I alone stays free for what the focused field or
+    // the browser wants with it — and keeping the handler here lets the default
+    // Chromium devtools assignment be suppressed even with no application menu.
+    if (event.shiftKey && event.code === shortcutKeys.photos) {
+      event.preventDefault()
+      requestOpen("photos")
+      return
+    }
     if (event.code === "KeyR") {
       event.preventDefault()
       // The switcher lives in the chat sidebar, which the conversation search

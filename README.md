@@ -816,7 +816,8 @@ relative link resolves against the open project, while an absolute or
 
 Hold `Alt` or `Ctrl` to reveal the key badges on the controls they trigger. The
 two are separate layers — `Alt` carries the actions, `Ctrl` the filters, the
-project switcher, the new browser tab and the two walk-the-list pairs — but
+project switcher, the new browser tab, the Google Photos picker and the two
+walk-the-list pairs — but
 holding either one reveals both, so reaching for `Ctrl` to find the filters also
 shows that `Alt`+`A` jumps to the next conversation that needs you. Each badge
 names its own modifier, so a letter never appears next to the wrong one.
@@ -831,6 +832,7 @@ browser's plain title box.
 | `Ctrl`+`R` | Open the searchable project switcher at the top of the bottom half |
 | `Ctrl`+`P` | Filter the changed files in the source-control panel in place |
 | `Ctrl`+`T` | Open a new blank tab in the system browser and bring it to the front |
+| `Ctrl`+`Shift`+`I` | Open the Google Photos picker and attach the picked photos to the composer |
 | `Ctrl`+`↑` / `Ctrl`+`↓` | Switch to the previous / next conversation in the open project |
 | `Ctrl`+`PageUp` / `Ctrl`+`PageDown` | Switch to the previous / next conversation in the all-projects list |
 | `Ctrl`+`Y` / `Ctrl`+`N` | Yes / No on a pending yes/no question (boolean or two options), permission, or confirmation (`Ctrl`+`N` also rejects a pending email approval) |
@@ -853,9 +855,11 @@ browser's plain title box.
 
 The source-control filter narrows its list as you type (subsequences work: `kwchat`
 finds `kilo-web-chat`), `↑`/`↓` move the selection, `Enter` opens it and `Esc`
-clears it. `Ctrl`+`R` and `Ctrl`+`P` are Chromium's reload and print by default;
-both are taken over here — the reload key opens the project switcher, the print key
-the source-control filter — which is what the app's own shortcuts require.
+clears it. `Ctrl`+`R`, `Ctrl`+`P` and `Ctrl`+`Shift`+`I` are Chromium's reload,
+print and devtools by default; all three are taken over here — the reload key
+opens the project switcher, the print key the source-control filter and the
+devtools chord the Google Photos picker — which is what the app's own shortcuts
+require.
 
 `Ctrl`+`F` opens a find bar over the open conversation and highlights every match
 in it, painting the active one in the solid accent colour. `Enter` and `Shift`+`Enter`

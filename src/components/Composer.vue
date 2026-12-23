@@ -21,7 +21,7 @@ import { openImage } from "@/stores/lightbox"
 import { usePhotos } from "@/stores/photos"
 import { useServer } from "@/stores/server"
 import { useMcp } from "@/stores/mcp"
-import { requestOpen } from "@/stores/shortcuts"
+import { openRequests, requestOpen } from "@/stores/shortcuts"
 import { openSearch } from "@/stores/search"
 import { theme, toggleTheme } from "@/theme"
 import {
@@ -687,6 +687,15 @@ async function pickPhotos() {
   await photos.pick((file) => insertFiles([file]))
 }
 
+// Ctrl+Shift+I is handled in ChatShell and arrives here as a counter bump; the
+// shortcut stands in for the button, so it only acts while the button is shown.
+watch(
+  () => openRequests.photos,
+  () => {
+    if (photos.available.value) void pickPhotos()
+  },
+)
+
 /* ------------------------------- composer -------------------------------- */
 
 watch(draft, (value) => {
@@ -926,6 +935,7 @@ function onKeydown(event: KeyboardEvent) {
             v-if="photos.available.value"
             :label="photos.configured.value ? photosTitle : 'Attach from Google Photos'"
             :hint="photos.configured.value ? undefined : 'No Google OAuth client found — see the README'"
+            keys="Ctrl+Shift+I"
           >
             <button
               type="button"
@@ -937,6 +947,7 @@ function onKeydown(event: KeyboardEvent) {
             >
               <Spinner v-if="photos.busy.value" :size="15" />
               <Images v-else :size="16" />
+              <ShortcutBadge modifier="ctrl" key-label="⇧I" />
             </button>
           </AppTooltip>
           <div class="control-group" title="Model and reasoning effort">
@@ -1047,6 +1058,7 @@ function onKeydown(event: KeyboardEvent) {
   display: none;
 }
 .attach {
+  position: relative;
   flex: none;
   width: 28px;
   height: 28px;
