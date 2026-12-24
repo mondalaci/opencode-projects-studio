@@ -40,11 +40,12 @@ export interface CollapsedTurn {
    * Steps each message must keep drawing, by message id.
    *
    * The turn folds what it has written over, and what it has not written over yet
-   * stays as it is: the calls and thinking of the step in progress, whether it is
-   * still running or the turn ended in the middle of it. A text block is the line
-   * the turn draws under a step's work; everything after the last one is the work
-   * the next text block has not covered yet. Held by index among the message's
-   * drawn blocks, for the reason `hidden` is.
+   * stays as it is: the calls and thinking of the step in progress while the turn
+   * is still running. Readable content — a text reply, a picture or draft, a
+   * question or approval card — is the line the turn draws under a step's work;
+   * everything after the last one is the work the next content has not covered
+   * yet. Held by index among the message's drawn blocks, for the reason `hidden`
+   * is.
    */
   trailing: Map<string, Set<number>>
 }
@@ -71,16 +72,18 @@ export function stepSummary(turn: CollapsedTurn): string {
  * is the exception: until it has produced something to read, its steps are the
  * only sign of what is happening, so they are drawn as usual.
  *
- * While the turn runs, what folds is only the steps it has written over: a text
- * block is the line drawn under the work that produced it, so the steps before
- * the turn's last text block fold behind the summary line while the ones after it
- * — the step the turn is in the middle of — keep drawing until a text block
- * arrives to cover them. That is what a reader watching a turn sees: "Step 1 —
- * restore the prices", the calls doing it, and then the text of step 2, at which
- * point the calls of step 1 fold away above. A running turn that has written
- * nothing at all, but has a composed draft or a picture to read, folds every step
- * it has. Once `running` is false every step is covered, so a stopped turn's
- * last thoughts do not stay on screen merely because no text followed them.
+ * While the turn runs, what folds is only the steps it has written over:
+ * readable content — a text reply, a picture or draft, a question or approval
+ * card — is the line drawn under the work that produced it, so the steps before
+ * the turn's last readable block fold behind the summary line while the ones
+ * after it — the step the turn is in the middle of — keep drawing until the next
+ * content arrives to cover them. That is what a reader watching a turn sees:
+ * "Step 1 — restore the prices", the calls doing it, and then the text of step
+ * 2, at which point the calls of step 1 fold away above. A running turn that has
+ * produced a picture or a draft with no text yet folds the steps before it, and
+ * the thinking and calls it does afterwards stay in view the same way. Once
+ * `running` is false every step is covered, so a stopped turn's last thoughts do
+ * not stay on screen merely because no content followed them.
  *
  * `key` is the prompt that opened the turn, which is what an expanded turn is
  * remembered by, so a re-render does not fold it again. An answer typed into a
@@ -138,14 +141,13 @@ export function collapsedTurns(
     }
 
     /**
-     * The last message the turn wrote in.
+     * The last message the turn has content in.
      *
-     * The steps up to here are the ones a text block covers, and they fold;
+     * The steps up to here are the ones a readable block covers, and they fold;
      * while the turn is still running, everything after is the step in progress,
-     * drawn until the turn writes again. `-1` is a turn that has written nothing:
-     * it has no such boundary, so a running turn folds every step only when it
-     * has something else to read, and a finished one folds them all behind its
-     * summary line.
+     * drawn until the next content arrives. `-1` is a turn that has nothing
+     * readable yet: it has no such boundary, so a running turn keeps its steps
+     * drawn as usual, and a finished one folds them all behind its summary line.
      */
     let wroteAt = -1
     for (let index = 0; index < digests.length; index++) {
@@ -167,7 +169,7 @@ export function collapsedTurns(
       let hides = false
       for (const step of digest.steps) {
         // A step is covered once the turn is over, or — while it is still
-        // running — once a text block of a later message follows it, or one
+        // running — once a readable block of a later message follows it, or one
         // further down its own message. As long as it is not, it is the work
         // being done and stays where it is.
         const covered =
@@ -246,8 +248,8 @@ interface Digest {
   /** Each picture-carrying card, with what it carries and where it sits. */
   pictures: { index: number; pictures: string[] }[]
   /**
-   * How many of the message's drawn blocks sit at or before its last text
-   * block: where its writing ends, and so which of its steps the writing covers.
+   * How many of the message's drawn blocks sit at or before its last readable
+   * block: where its content ends, and so which of its steps that content covers.
    */
   written: number
 }
@@ -316,12 +318,12 @@ function digest(message: AssistantMessage): Digest {
   const blocks = drawnBlocks(message)
   const entry: Digest = { steps: [], readable: false, drawn: [], pictures: [], written: 0 }
   const drawn = new Set<string>()
-  let lastText = -1
+  let lastReadable = -1
   for (let index = 0; index < blocks.length; index++) {
     const block = blocks[index]
     if (block.type === "text") {
       for (const name of drawnPictures(block.text)) drawn.add(name)
-      lastText = index
+      lastReadable = index
       continue
     }
     if (block.type === "reasoning") {
@@ -332,14 +334,15 @@ function digest(message: AssistantMessage): Digest {
       entry.steps.push({ index, kind: "tool" })
       continue
     }
+    lastReadable = index
     // A picture the card draws is the one thing about it worth repeating later.
     // A composed message is content of its own and carries no picture.
     const pictures = carriedPictures(block)
     if (pictures.length) entry.pictures.push({ index, pictures })
   }
   entry.drawn = [...drawn]
-  entry.readable = blocks.some(readableBlock)
-  entry.written = lastText + 1
+  entry.readable = lastReadable >= 0
+  entry.written = lastReadable + 1
   digests.set(message, { shape, digest: entry })
   return entry
 }

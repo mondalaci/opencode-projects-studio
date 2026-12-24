@@ -784,22 +784,24 @@ does not lose anything.
 
 A turn still running is the one exception, and only for the steps it has not
 written over yet: a step's reasoning and calls are drawn as usual until the
-turn's next text block arrives, and that text is the line the writing draws
-under the work before it — the calls of the step just finished fold away above
-it. So a reader watching a turn sees "Step 1 — restore the prices" and then the
-calls restoring them, rather than a caret over a summary line. Once a turn has
-ended, every step it took folds behind its summary line: the work that followed
-its last text block, and a turn that never wrote a reply at all — one stopped
-while thinking, or one whose next prompt arrived while it was still working —
-are one line too. A composed message (the drafting tool's output) is content
-rather than a step, and so is a picture a tool returned — a screenshot read from
-disk, an image the model generated — so compact view keeps both, image cards
-included. A question card is content too: the ask and the answer it got stay on
-screen while the steps behind them fold away. A running turn that has produced
-only one of them and no text at all folds every step it has. A typed answer to a
-question is drawn as a prompt of the reader's own, but it does not open a new
-turn: the model asked mid-turn and carried on from the answer, so the steps on
-both sides of it fold together.
+turn's next readable content arrives — a text reply, a picture or a composed
+draft, a question card — and that content is the line the writing draws under
+the work before it: the calls of the step just finished fold away above it. So a
+reader watching a turn sees "Step 1 — restore the prices" and then the calls
+restoring them, rather than a caret over a summary line. The same boundary holds
+when a running turn has produced only a picture or a draft so far and no text:
+the steps before it fold, and the thinking and calls it does afterwards stay in
+view until the next content covers them. Once a turn has ended, every step it
+took folds behind its summary line: the work that followed its last content, and
+a turn that never wrote a reply at all — one stopped while thinking, or one
+whose next prompt arrived while it was still working — are one line too. A
+composed message (the drafting tool's output) is content rather than a step, and
+so is a picture a tool returned — a screenshot read from disk, an image the
+model generated — so compact view keeps both, image cards included. A question
+card is content too: the ask and the answer it got stay on screen while the
+steps behind them fold away. A typed answer to a question is drawn as a prompt
+of the reader's own, but it does not open a new turn: the model asked mid-turn
+and carried on from the answer, so the steps on both sides of it fold together.
 
 The choice is application-wide rather than per conversation: it is how the reader
 likes to read, which does not change with the project.
