@@ -360,8 +360,8 @@ function onKeyDown(event: KeyboardEvent) {
       break
     case shortcutKeys.search:
       event.preventDefault()
-      // With the page already open the press reaches into it: focus the field,
-      // or toggle the project scope when the field itself has focus.
+      // With the page already open the press toggles between the open project
+      // and every project, and brings focus back to the field if it left it.
       if (searchOpen.value) focusSearch()
       else openSearch()
       break

@@ -5,9 +5,7 @@ export const searchOpen = ref(false)
 
 /**
  * Bumped whenever Alt+F is pressed while the search page is already open, so
- * the component can decide what the second press means: focus the field when
- * something else holds focus, or toggle the project scope when the field itself
- * does.
+ * the component can flip between the open project and every project.
  */
 export const searchFocusRequest = ref(0)
 
@@ -15,7 +13,7 @@ export function openSearch() {
   searchOpen.value = true
 }
 
-/** Ask the open search page to take the next Alt+F: focus or scope toggle. */
+/** Ask the open search page to take the next Alt+F: toggle the project scope. */
 export function focusSearch() {
   searchOpen.value = true
   searchFocusRequest.value += 1

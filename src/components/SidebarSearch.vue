@@ -420,15 +420,12 @@ onBeforeUnmount(() => {
   requestSeq++
 })
 
-// Alt+F pressed while the page is already open. The field is the first stop;
-// with it already focused the same press reaches the one control beside it, the
-// project scope. Focusing selects, the way Ctrl+F does, so the next word
-// replaces the previous one.
+// Alt+F pressed while the page is already open: toggle between the open project
+// and every project. If focus has left the field (after opening a result, say),
+// the same press also brings it back and selects its text.
 watch(searchFocusRequest, () => {
-  if (document.activeElement === inputEl.value) {
-    if (directory.value) toggleSearchScope()
-    return
-  }
+  if (directory.value) toggleSearchScope()
+  if (document.activeElement === inputEl.value) return
   void nextTick(() => {
     inputEl.value?.focus()
     inputEl.value?.select()
