@@ -310,7 +310,7 @@ async function run(raw: string) {
         )
       }
     }
-    navIndex.value = hits.value.length ? 0 : -1
+    navIndex.value = -1
     void nextTick(() => resultsEl.value?.scrollTo({ top: 0 }))
   } catch {
     if (seq === requestSeq) {
@@ -355,7 +355,7 @@ async function showAll() {
     }
     if (seq !== requestSeq) return
     hits.value = list
-    navIndex.value = list.length ? 0 : -1
+    navIndex.value = -1
     void nextTick(() => resultsEl.value?.scrollTo({ top: 0 }))
   } finally {
     if (seq === requestSeq) loading.value = false
@@ -501,7 +501,14 @@ function scrollNavIntoView() {
 }
 
 function move(delta: number) {
-  navIndex.value = Math.min(hits.value.length - 1, Math.max(0, navIndex.value + delta))
+  if (!hits.value.length) return
+  // The first arrow press enters the list from whichever end it points at.
+  navIndex.value =
+    navIndex.value < 0
+      ? delta > 0
+        ? 0
+        : hits.value.length - 1
+      : Math.min(hits.value.length - 1, Math.max(0, navIndex.value + delta))
   void nextTick(scrollNavIntoView)
 }
 
@@ -525,7 +532,7 @@ function onKeydown(event: KeyboardEvent) {
       const active = document.activeElement
       if (active instanceof HTMLElement && active.tagName === "BUTTON") return
       event.preventDefault()
-      const hit = hits.value[navIndex.value]
+      const hit = hits.value[navIndex.value >= 0 ? navIndex.value : 0]
       if (hit) void open(hit)
       break
     }
@@ -604,7 +611,6 @@ function onWindowKeydown(event: KeyboardEvent) {
         class="result"
         :class="{ active: index === navIndex, current: hit.id === app.sessions.currentID.value }"
         @click="open(hit)"
-        @mouseenter="navIndex = index"
       >
         <span class="result-line">
           <span class="result-title">{{ hit.title }}</span>
@@ -915,9 +921,8 @@ function onWindowKeydown(event: KeyboardEvent) {
 .result:hover {
   background: var(--bg-hover);
 }
-.result.active,
-.result.active:hover {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+.result.active {
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 /* The open session is marked on its title, not with an outline. */
 .result.current .result-title {
