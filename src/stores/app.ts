@@ -1,3 +1,4 @@
+import { ref } from "vue"
 import type { Credentials } from "@/api/client"
 import { desktopBridge, type StudioHandoff, type StudioHandoffResult } from "@/api/desktop"
 import type { InstanceInfo } from "@/api/discovery"
@@ -12,6 +13,7 @@ import { usePrivateProjects } from "./privateProjects"
 import { useSessionState } from "./sessionState"
 import { useLive } from "./live"
 import { showNotice } from "./notice"
+import { titleMaterial } from "../../scripts/session-title-core.mjs"
 import { useProjects, type ProjectEntry } from "./projects"
 import { useRecentChats } from "./recentChats"
 import { useServer } from "./server"
@@ -37,6 +39,8 @@ export function useApp() {
   const sessionState = useSessionState()
   const hidden = useHiddenProjects()
   const privateProjects = usePrivateProjects()
+  /** True while an on-demand title regeneration is in flight. */
+  const retitling = ref(false)
 
   /** Load the conversation list and event stream for the current project. */
   async function loadScoped(client: NonNullable<typeof connection.client.value>) {
@@ -806,6 +810,62 @@ export function useApp() {
     if (owner) projects.setLatest(owner, info)
   }
 
+  /**
+   * Ask the title model for a fresh subject for a conversation and write it
+   * back through the normal rename path. Works for the open conversation or a
+   * sidebar row when a session id and directory are supplied.
+   */
+  async function regenerateTitle(
+    sessionID: string | null = sessions.currentID.value,
+    directory?: string | null,
+  ): Promise<boolean> {
+    const client = connection.client.value
+    if (!client || !sessionID) return false
+    if (retitling.value) return false
+    const titles = desktopBridge()?.titles
+    if (!titles) {
+      showNotice("Regenerating a title needs the desktop app, where the provider credential lives.")
+      return false
+    }
+    const target = directory ?? server.directory.value
+    retitling.value = true
+    try {
+      const info = await client.getSession(sessionID, { directory: target }).catch(() => null)
+      const currentTitle = (
+        info?.title ??
+        sessions.sessions.value.find((item) => item.id === sessionID)?.title ??
+        ""
+      ).trim()
+      const messages =
+        chat.currentSessionID.value === sessionID
+          ? chat.messages.value
+          : await client.allMessages(sessionID, { directory: target }).catch(() => [])
+      const material = titleMaterial(messages)
+      if (!material.transcript.trim() && !material.firstPrompt.trim()) {
+        showNotice("There is not enough conversation to title yet.")
+        return false
+      }
+      const result = await titles.generate({
+        currentTitle,
+        firstPrompt: material.firstPrompt,
+        transcript: material.transcript,
+      })
+      if (!result?.ok || !result.title) {
+        showNotice(`Could not regenerate title: ${result?.error ?? "the title model returned nothing"}`)
+        return false
+      }
+      if (result.title !== currentTitle) {
+        await renameSession(sessionID, result.title, target)
+      }
+      return true
+    } catch (error) {
+      showNotice(`Could not regenerate title: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    } finally {
+      retitling.value = false
+    }
+  }
+
   async function replyPermission(sessionID: string, requestID: string, reply: "once" | "always" | "reject") {
     const client = connection.client.value
     if (!client) return
@@ -857,6 +917,8 @@ export function useApp() {
     continueTurn,
     deleteSession,
     renameSession,
+    retitling,
+    regenerateTitle,
     replyPermission,
     replyForm,
   }

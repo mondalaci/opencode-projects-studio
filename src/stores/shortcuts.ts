@@ -131,6 +131,11 @@ export const shortcutKeys = {
    * checked without waiting for a reply to finish while scrolled away.
    */
   testReplyWave: "KeyW",
+  /**
+   * `G` for generate: asks the title model for a fresh subject for the open
+   * conversation, without waiting for the automatic retitle thresholds.
+   */
+  retitle: "KeyG",
 } as const
 
 /** The two answer chords shared by the question dock and modal confirmations. */

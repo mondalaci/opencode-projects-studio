@@ -24,6 +24,7 @@ const { entries, hiddenEntries, current } = app.projects
 const {
   deleteSession,
   renameSession,
+  regenerateTitle,
   selectSession,
   hideProject,
   unhideProject,
@@ -632,6 +633,7 @@ function onKeydown(event: KeyboardEvent) {
             <ConversationMenu
               v-if="!isEditing(chat.id)"
               @rename="startRename(chat)"
+              @retitle="regenerateTitle(chat.id, directoryOf(chat))"
               @delete="askDeleteChat(chat)"
             />
           </div>
@@ -752,6 +754,7 @@ function onKeydown(event: KeyboardEvent) {
             <ConversationMenu
               v-if="!isEditing(row.session.id)"
               @rename="startRename(row.session)"
+              @retitle="regenerateTitle(row.session.id, directoryOf(row.session))"
               @delete="askDeleteChat(row.session)"
             />
           </div>

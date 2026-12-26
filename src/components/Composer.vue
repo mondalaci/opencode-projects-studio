@@ -37,7 +37,7 @@ import { isEmailApprovalForm } from "@/utils/emailApproval"
 
 const app = useApp()
 const { sending, isBusy, awaitingUser, pendingForms } = app.chat
-const { abort, compact, newChat, renameSession, replyForm, runCommand, sendMessage } = app
+const { abort, compact, newChat, regenerateTitle, renameSession, replyForm, runCommand, sendMessage } = app
 const { commands, directory, selectedModelInfo, selectedModelVariants } = useServer()
 const mcp = useMcp()
 const photos = usePhotos()
@@ -104,6 +104,13 @@ const localCommands = computed<SlashCommand[]>(() => [
   // The one command of this app's own that takes an argument, as the TUI's
   // `/rename <title>` does: `run` is handed the text typed after the name.
   { display: "/rename", description: "Rename this conversation", insert: true, run: renameCurrent },
+  {
+    display: "/retitle",
+    description: "Regenerate this conversation's title",
+    run: async () => {
+      await regenerateTitle()
+    },
+  },
   { display: "/compact", description: "Compact the conversation", run: () => compact() },
   {
     display: "/theme",

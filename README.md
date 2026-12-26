@@ -146,6 +146,17 @@ reorganises it around projects instead of conversations:
   no window is running, the panel starts the app with `KPS_OPEN_SESSION=<id>` in
   its environment and the id is added to the URL as `?session=<id>` for the
   first load.
+- **Conversation titles** — the sparkle button beside the open conversation's
+  subject (`Alt`+`G`), the `/retitle` command and the row's `⋯` menu ask the
+  title model (`openrouter/deepseek/deepseek-v4.1-flash` by default, using
+  opencode's stored OpenRouter credential) for a fresh subject from the
+  conversation's transcript and write it back through the normal rename route.
+  An opencode plugin (`~/.config/opencode/plugin/retitle.ts`) makes the title
+  model judge each initial auto-title once; only weak initial titles — ones
+  from continuation or fragment prompts, or naming one incidental detail — are
+  regenerated later after enough substantive turns. A manual rename always wins
+  and is never overwritten. Optional overrides for the title model live in
+  `~/.config/opencode/retitle.json` (`model`, `apiKey`, `url`, `timeoutMs`).
 - **Email approval** — an agent about to send email calls its `send_email`
   tool instead of Gmail's direct send. The tool opens an editable approval card
   in the originating conversation — From (`laci@monda.hu`), To, Cc, Bcc,
@@ -850,6 +861,7 @@ browser's plain title box.
 | `Alt`+`M` / `Alt`+`E` | Model / effort |
 | `Alt`+`C` | Focus the composer |
 | `Alt`+`D` | Toggle dark / light mode |
+| `Alt`+`G` | Regenerate the open conversation's title |
 | `Alt`+`X` | Stop the current turn |
 | `Alt`+`↑` / `Alt`+`↓` | Jump to your previous / next message in the conversation |
 | `Alt`+`W` | Test the new-reply wave animation (it normally plays by itself when an assistant reply finishes while you are scrolled above it) |

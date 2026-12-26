@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { MoreHorizontal, Pencil, Trash2 } from "lucide-vue-next"
+import { MoreHorizontal, Pencil, RefreshCw, Trash2 } from "lucide-vue-next"
 import {
   DropdownMenuContent,
   DropdownMenuItem,
@@ -16,7 +16,7 @@ import {
  * corner, a chat row centers it vertically. Both callers pass the conversation
  * the menu acts on, so a row can only ever delete the chat it belongs to.
  */
-defineEmits<{ rename: []; delete: [] }>()
+defineEmits<{ rename: []; retitle: []; delete: [] }>()
 </script>
 
 <template>
@@ -30,6 +30,9 @@ defineEmits<{ rename: []; delete: [] }>()
       <DropdownMenuContent class="opencode-menu" :side-offset="4" align="end">
         <DropdownMenuItem class="opencode-menu-item" @select="$emit('rename')">
           <Pencil :size="14" /> Rename conversation
+        </DropdownMenuItem>
+        <DropdownMenuItem class="opencode-menu-item" @select="$emit('retitle')">
+          <RefreshCw :size="14" /> Regenerate title
         </DropdownMenuItem>
         <DropdownMenuSeparator class="opencode-menu-sep" />
         <DropdownMenuItem class="opencode-menu-item danger" @select="$emit('delete')">

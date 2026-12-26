@@ -272,6 +272,24 @@ export interface DesktopOpencodeApi {
   deleteProject(projectID: string): Promise<ConfigWriteResult>
 }
 
+/** Material for one title-generation request. */
+export interface TitleGenerateRequest {
+  currentTitle: string
+  firstPrompt: string
+  transcript: string
+}
+
+export interface TitleGenerateResult {
+  ok: boolean
+  title?: string
+  error?: string
+}
+
+/** On-demand title regeneration; the main process owns the model credential. */
+export interface DesktopTitlesApi {
+  generate(request: TitleGenerateRequest): Promise<TitleGenerateResult>
+}
+
 /** One conversation as the web chat app reports it. */
 export interface WebChatConversation {
   id: string
@@ -449,6 +467,7 @@ export interface DesktopBridge {
   dialog: DesktopDialogApi
   config: DesktopConfigApi
   opencode: DesktopOpencodeApi
+  titles: DesktopTitlesApi
   attention: DesktopAttentionApi
   webchat: DesktopWebChatApi
   studio: DesktopStudioApi
@@ -498,4 +517,9 @@ export function projectDeleteAvailable(): boolean {
 /** Whether the window draws its own title bar (no OS decoration). */
 export function windowControlsAvailable(): boolean {
   return Boolean(desktopBridge()?.window)
+}
+
+/** Whether on-demand title generation can reach the provider credential. */
+export function titleGenerationAvailable(): boolean {
+  return Boolean(desktopBridge()?.titles)
 }

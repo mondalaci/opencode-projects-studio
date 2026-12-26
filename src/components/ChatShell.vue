@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
-import { X, ArrowDownToLine, CircleAlert, Check, Hash, Moon, MessageSquareText, Rows3, Settings, Sun } from "lucide-vue-next"
+import { X, ArrowDownToLine, CircleAlert, Check, Hash, Moon, MessageSquareText, Rows3, Settings, Sparkles, Sun } from "lucide-vue-next"
 import { desktopBridge, type StudioHandoffResult } from "@/api/desktop"
 import type { AssistantMessage } from "@/api/types"
 import Sidebar from "./Sidebar.vue"
@@ -42,7 +42,7 @@ const attention = useAttention()
 const { current, currentID } = app.sessions
 const { error, messages, isBusy, awaitingUser, contentBelow, requestScrollToBottom } = app.chat
 const { models, selectedModelInfo } = app.server
-const { newChat, cycleChat, cycleSession } = app
+const { newChat, cycleChat, cycleSession, regenerateTitle, retitling } = app
 
 /** The subscription to launcher handoffs, while the shell is mounted. */
 let stopHandoff: (() => void) | undefined
@@ -419,6 +419,10 @@ function onKeyDown(event: KeyboardEvent) {
       event.preventDefault()
       requestReplyWaveTest()
       break
+    case shortcutKeys.retitle:
+      event.preventDefault()
+      if (current.value) void regenerateTitle()
+      break
     default:
       break
   }
@@ -526,6 +530,21 @@ onBeforeUnmount(() => {
               <span class="stat">{{ formatTokensPerSecond(tokensPerSecond) }}</span>
             </AppTooltip>
           </div>
+          <AppTooltip
+            :label="retitling ? 'Regenerating title…' : 'Regenerate title'"
+            keys="Alt+G"
+            :disabled="!current || retitling"
+          >
+            <button
+              class="app-btn title-btn"
+              :disabled="!current || retitling"
+              aria-label="Regenerate title"
+              @click="regenerateTitle()"
+            >
+              <Sparkles :size="16" />
+              <ShortcutBadge placement="inside" modifier="alt" key-label="G" />
+            </button>
+          </AppTooltip>
           <AppTooltip :label="compactReading ? 'Show every step' : 'Compact view: text only'">
             <button
               class="mode-btn"
@@ -828,6 +847,17 @@ onBeforeUnmount(() => {
 .share-btn:hover {
   background: var(--bg-hover);
   color: var(--text);
+}
+.title-btn {
+  position: relative;
+}
+.title-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.title-btn:disabled:hover {
+  background: transparent;
+  color: var(--text-muted);
 }
 /* The compact view is a mode, not an action, so the button stays marked while it
    is on: the accent is the theme's own "this is in effect" colour. */

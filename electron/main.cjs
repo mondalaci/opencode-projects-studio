@@ -8,6 +8,7 @@
  */
 const path = require("node:path")
 const fs = require("node:fs")
+const { pathToFileURL } = require("node:url")
 const { spawn } = require("node:child_process")
 const electron = require("electron")
 
@@ -493,6 +494,32 @@ function registerIpc() {
   // Deleting a project has no HTTP API, so the main process removes it from
   // opencode's own database. Local servers only: the database is on this machine.
   ipcMain.handle("opencode:delete-project", (_event, projectID) => opencodeDb.deleteProject(projectID))
+
+  // Regenerate a conversation subject on demand. The renderer supplies the
+  // compacted material; only the main process reads the provider credential
+  // and talks to the title model.
+  ipcMain.handle("titles:generate", async (_event, payload) => {
+    try {
+      const currentTitle = typeof payload?.currentTitle === "string" ? payload.currentTitle.slice(0, 200) : ""
+      const firstPrompt = typeof payload?.firstPrompt === "string" ? payload.firstPrompt.slice(0, 4000) : ""
+      const transcript = typeof payload?.transcript === "string" ? payload.transcript.slice(0, 20000) : ""
+      if (!transcript.trim() && !firstPrompt.trim()) {
+        return { ok: false, error: "There is not enough conversation to title yet." }
+      }
+      const moduleUrl = pathToFileURL(path.join(ROOT, "scripts", "session-title.mjs")).href
+      const { generateTitle } = await import(moduleUrl)
+      const result = await generateTitle({
+        currentTitle,
+        firstPrompt,
+        transcript,
+        readyGate: false,
+      })
+      if (!result?.title) return { ok: false, error: "The title model returned no usable title." }
+      return { ok: true, title: result.title }
+    } catch (error) {
+      return { ok: false, error: error?.message ?? String(error) }
+    }
+  })
 
   // The native folder picker behind the sidebar's "Add project". Only the main
   // process can open an OS dialog; the renderer gets back the chosen path or null.

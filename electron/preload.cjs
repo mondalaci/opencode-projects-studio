@@ -72,6 +72,11 @@ const opencodeApi = {
   deleteProject: (projectID) => ipcRenderer.invoke("opencode:delete-project", projectID),
 }
 
+/** Title generation, which needs the main process's provider credential. */
+const titlesApi = {
+  generate: (request) => ipcRenderer.invoke("titles:generate", request),
+}
+
 /** Window controls, since the frame is chromeless and draws its own. */
 const windowApi = {
   minimize: () => ipcRenderer.invoke("window:minimize"),
@@ -177,6 +182,7 @@ contextBridge.exposeInMainWorld("opencodeDesktop", {
   dialog: dialogApi,
   config: configApi,
   opencode: opencodeApi,
+  titles: titlesApi,
   attention: attentionApi,
   webchat: webchatApi,
   studio: studioApi,
