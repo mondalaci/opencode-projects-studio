@@ -490,8 +490,8 @@ function scrollNavIntoView() {
 }
 
 // Alt+A jumps to the first conversation that wants a human: the topmost filled
-// row of the list on screen. Opening it is what acknowledges it, so pressing the
-// key again moves on to the next one.
+// row of the list on screen. Opening it at its end is what acknowledges it, so
+// pressing the key again moves on to the next one.
 watch(
   () => openRequests.attention,
   () => {

@@ -3,6 +3,7 @@ import { ServerError, type ServerClient } from "@/api/client"
 import { sessionDirectory, type FormInfo, type PermissionRequest, type ServerEvent, type SessionInfo } from "@/api/types"
 import { useProjects, RECENT_WINDOW_MS } from "./projects"
 import { useRecentChats } from "./recentChats"
+import { useChat } from "./chat"
 import { useServer } from "./server"
 import { useSessions } from "./sessions"
 import {
@@ -204,10 +205,24 @@ export function useSessionState() {
   const sessions = useSessions()
   const projects = useProjects()
   const recentChats = useRecentChats()
+  const { contentBelow, loading } = useChat()
 
   function unfocused() {
     if (typeof document === "undefined") return false
     return document.hidden || !document.hasFocus()
+  }
+
+  /**
+   * Whether a finish in this conversation is actually in front of the reader:
+   * it is the open conversation in a focused window and the thread is loaded at
+   * its end. A reader scrolled above the reply is not watching it yet.
+   */
+  function finishInput(sessionID: string) {
+    return {
+      isCurrent: sessions.currentID.value === sessionID,
+      focused: !unfocused(),
+      atEnd: !loading.value && !contentBelow.value,
+    }
   }
 
   function patch(sessionID: string, next: Partial<SessionSignals>) {
@@ -279,10 +294,7 @@ export function useSessionState() {
 
   /** Whether a finish is still news by the time its check comes due. */
   function stillNews(sessionID: string): boolean {
-    return (
-      countsAsUnread({ isCurrent: sessions.currentID.value === sessionID, focused: !unfocused() }) &&
-      !isWorking(sessionID)
-    )
+    return countsAsUnread(finishInput(sessionID)) && !isWorking(sessionID)
   }
 
   /** Add a finish to the unread set, once. */
@@ -362,7 +374,7 @@ export function useSessionState() {
       case "session.execution.interrupted": {
         if (!sessionID) break
         patch(sessionID, { status: "idle" })
-        if (countsAsUnread({ isCurrent: sessions.currentID.value === sessionID, focused: !unfocused() })) {
+        if (countsAsUnread(finishInput(sessionID))) {
           scheduleUnread(sessionID)
         } else {
           // This window watched it finish, so its row shows no green dot -
@@ -594,7 +606,13 @@ export function useSessionState() {
   }
 
   function watchWindow() {
-    const acknowledge = () => markSeen(sessions.currentID.value)
+    // Coming back to a window only acknowledges a conversation whose end is on
+    // screen. One left scrolled above an unread reply keeps its mark until the
+    // reader scrolls down to it.
+    const acknowledge = () => {
+      if (loading.value || contentBelow.value) return
+      markSeen(sessions.currentID.value)
+    }
     const onVisibility = () => {
       if (!document.hidden) acknowledge()
     }
@@ -693,11 +711,11 @@ export function useSessionState() {
       unread.value = next
       persistUnread()
     }
-    // Opening a conversation is the user saying they have seen it, whether or
-    // not *this* window ever flagged it. The panel's dot reads the server's
-    // marker, so a finish this window was closed for - never marked unread here -
-    // still has to be told, or the panel keeps its green dot for a conversation
-    // the studio already shows grey.
+    // Looking at a conversation's end is the user saying they have seen it,
+    // whether or not *this* window ever flagged it. The panel's dot reads the
+    // server's marker, so a finish this window was closed for - never marked
+    // unread here - still has to be told, or the panel keeps its green dot for a
+    // conversation the studio already shows grey.
     void publishViewed(sessionID)
   }
 

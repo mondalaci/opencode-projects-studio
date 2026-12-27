@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from "vue"
+import { playReplyWaveChime } from "@/stores/attention"
 
 /**
  * The new-reply wave: a large green-rimmed circle pinned to the bottom centre of
  * the window that grows until its diameter carries it completely off screen. It
- * plays when a reply finishes while the reader is somewhere above it. The whole
+ * plays when a reply finishes while the reader is somewhere above it, together
+ * with the incoming-message chime (unless notifications are muted). The whole
  * thing is decoration, so it takes no pointer events and is hidden from
  * assistive technology; the "scroll to the end" button and the reply itself are
  * what tell the reader there is something below.
@@ -22,6 +24,7 @@ function play() {
   if (timer !== undefined) window.clearTimeout(timer)
   playID.value += 1
   playing.value = true
+  playReplyWaveChime()
   timer = window.setTimeout(() => {
     playing.value = false
     timer = undefined

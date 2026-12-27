@@ -47,6 +47,19 @@ function projectName(conversation: WebChatEntry): string {
   return folder || "OpenCode Chat"
 }
 
+/**
+ * The reply wave's chime: the same incoming-message sound as any other finished
+ * turn, and muted with the rest. The wave is only visible while its window is in
+ * front; when the window is in the background the attention policy already
+ * chimes for the unread finish, so the wave stays silent there to avoid sounding
+ * twice.
+ */
+export function playReplyWaveChime() {
+  if (muted.value) return
+  if (typeof document !== "undefined" && (document.hidden || !document.hasFocus())) return
+  playAttentionChime()
+}
+
 export function useAttention() {
   const state = useSessionState()
   const webchat = useWebChat()

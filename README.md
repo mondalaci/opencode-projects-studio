@@ -654,12 +654,15 @@ is already looking at is only in the way. Clicking a notification raises the
 window and opens the conversation it names.
 
 "Done" is sticky-unread: a turn that finishes while you are not looking marks its
-conversation green, and opening it clears the mark. The set is kept in
-`localStorage`, so it survives a restart. The app only ever *reads* that marker
-when you open a conversation or when it watches a turn finish — it never stamps
-a conversation as seen just because the row is on screen. A finish that arrived
-while the app was closed is adopted as unread instead, so its tile stays until
-you open it.
+conversation green, and reaching the end of the conversation clears the mark. A
+focused thread scrolled above a reply counts as not looking: the finish waits
+unread until you scroll down to it, and returning focus to the window does not
+clear a reply that is still below the fold. The set is kept in `localStorage`, so
+it survives a restart. The app only ever *reads* that marker when it watches a
+turn finish or when the end of an open conversation is on screen — it never
+stamps a conversation as seen just because the row is on screen. A finish that
+arrived while the app was closed is adopted as unread instead, so its tile stays
+until you open it at its end.
 
 A finish is not news when the turn only carried out a push. A prompt that is
 just `push` whose turn ends successfully with the branch level with its upstream
@@ -724,7 +727,10 @@ back.
 
 "Blocked" covers two different asks, so they do not arrive sounding alike: a
 question waiting on an answer gets the lower, growling figure, and a permission
-or a finished turn gets the rising one. The chimes are synthesised with the Web
+or a finished turn gets the rising one. When a reply lands below the fold while
+the studio is focused, the rising green wave from the bottom of the thread plays
+that incoming-message chime too (unless notifications are muted). The chimes are
+synthesised with the Web
 Audio API rather than shipped as files, their gains balanced so neither of them
 is the one that shouts — and Electron runs with
 `autoplayPolicy: "no-user-gesture-required"` so they can sound without a click
@@ -864,7 +870,7 @@ browser's plain title box.
 | `Alt`+`G` | Regenerate the open conversation's title |
 | `Alt`+`X` | Stop the current turn |
 | `Alt`+`↑` / `Alt`+`↓` | Jump to your previous / next message in the conversation |
-| `Alt`+`W` | Test the new-reply wave animation (it normally plays by itself when an assistant reply finishes while you are scrolled above it) |
+| `Alt`+`W` | Test the new-reply wave animation and its chime (the wave normally plays by itself when an assistant reply finishes while you are scrolled above it, and the conversation stays unread until you scroll down to the reply) |
 | `Esc` | Close the open diff or search page, or clear a sidebar filter (ending a Ctrl+P preview) |
 
 The source-control filter narrows its list as you type (subsequences work: `kwchat`
@@ -893,8 +899,8 @@ conversation they land on, switching project when it lives elsewhere. They are t
 twin of `Ctrl`+`↑` / `Ctrl`+`↓`, one list higher up.
 
 `Alt`+`A` jumps straight to the topmost conversation that wants a human — a red
-(blocked) or green (unread finish) row of the all-projects list. Opening it
-acknowledges it, so pressing the key again moves on to the next one.
+(blocked) or green (unread finish) row of the all-projects list. Opening it at
+its end acknowledges it, so pressing the key again moves on to the next one.
 
 The question dock answers from anywhere, including while the composer holds the
 keyboard: `Ctrl`+`Y` / `Ctrl`+`N` answer a yes/no question — a boolean, or a

@@ -144,15 +144,6 @@ export function useApp() {
     // another conversation is not forced on this one. A model the server no
     // longer offers falls back to the default pinned in the picker.
     server.applySessionModel(info?.model)
-    // After the info is in hand: publishing the view needs the conversation's
-    // idle stamp, which only the fetched record carries. Marking it seen is a
-    // claim about the user — that they are looking at it — so only make it when
-    // the window actually has the focus. A restored window sitting on another
-    // workspace is not looking at anything; the focus watcher in the state store
-    // catches up when the user comes back.
-    if (typeof document === "undefined" || (!document.hidden && document.hasFocus())) {
-      sessionState.markSeen(sessionID)
-    }
     await chat.open(client, sessionID, server.directory.value)
   }
 

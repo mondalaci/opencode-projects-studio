@@ -179,6 +179,8 @@ export interface FinishInput {
   isCurrent: boolean
   /** The app window holds keyboard focus. */
   focused: boolean
+  /** The thread is at its end, so the reply is in view rather than below the fold. */
+  atEnd: boolean
 }
 
 /**
@@ -186,10 +188,11 @@ export interface FinishInput {
  *
  * Only if they were not watching it *at that moment*: a window that is merely
  * open, sitting behind the editor the user is typing in, is not someone looking
- * at the conversation. Getting this wrong in either direction is silent — too
- * permissive and the "done" dot and the chime never happen, too strict and every
- * watched turn pings.
+ * at the conversation, and neither is a focused thread scrolled above the
+ * reply. Getting this wrong in either direction is silent — too permissive and
+ * the "done" dot and the chime never happen, too strict and every watched turn
+ * pings.
  */
 export function countsAsUnread(input: FinishInput): boolean {
-  return !(input.isCurrent && input.focused)
+  return !(input.isCurrent && input.focused && input.atEnd)
 }

@@ -8,16 +8,38 @@ import Spinner from "./Spinner.vue"
 import ThreadPrompts from "./ThreadPrompts.vue"
 import ReplyWave from "./ReplyWave.vue"
 import { useChat } from "@/stores/chat"
+import { useSessionState } from "@/stores/sessionState"
 import { compactReading } from "@/stores/reading"
 import { collapsedTurns, stepSummary } from "@/utils/compact"
 import { findJumpRequest } from "@/stores/find"
 import { replyWaveTest } from "@/stores/shortcuts"
 
 const { messages, conversation, loading, currentSessionID, scrollToBottomRequest, contentBelow, pendingForms, pendingPermissions, isBusy, awaitingUser, turnAnchor } = useChat()
+const sessionState = useSessionState()
 
 const viewport = ref<HTMLElement | null>(null)
 const content = ref<HTMLElement | null>(null)
 const pinned = ref(true)
+
+/**
+ * The conversation whose end has already been acknowledged, so settling at the
+ * bottom does not publish the view again on every follow or resize.
+ */
+let acknowledgedEnd: string | null = null
+
+/**
+ * Tell the session state that the reader has reached the visible end of this
+ * conversation. Only a focused, loaded thread that is at the bottom counts; a
+ * reply that landed above the fold keeps its conversation unread until the
+ * reader scrolls down to it.
+ */
+function acknowledgeEnd() {
+  const id = currentSessionID.value
+  if (!id || loading.value || acknowledgedEnd === id) return
+  if (typeof document !== "undefined" && (document.hidden || !document.hasFocus())) return
+  acknowledgedEnd = id
+  sessionState.markSeen(id)
+}
 
 /** Bumped whenever the new-reply wave should play from the start. */
 const waveTrigger = ref(0)
@@ -227,6 +249,7 @@ function armFollow() {
 /** Stop following: the reader has taken the thread somewhere of their own. */
 function disarmFollow() {
   pinned.value = false
+  acknowledgedEnd = null
 }
 
 /**
@@ -515,8 +538,10 @@ function onScroll() {
   if (!readingNow() || Math.abs(moved) < 0.5) {
     // Left at the end by the geometry, the follow belongs on: that is where a
     // conversation continues, and being at the end of it is not reading back.
-    if (distance <= BOTTOM_EPSILON) armFollow()
-    else pinToBottom()
+    if (distance <= BOTTOM_EPSILON) {
+      armFollow()
+      acknowledgeEnd()
+    } else pinToBottom()
     remember()
     return
   }
@@ -541,8 +566,10 @@ function onScroll() {
   // them past what they were reading.
   const band = el.clientHeight * RETURN_SCREENS
   const returning = down && isBusy.value && returned >= RETURN_RUN && distance <= band
-  if (distance <= BOTTOM_EPSILON || returning) armFollow()
-  else disarmFollow()
+  if (distance <= BOTTOM_EPSILON || returning) {
+    armFollow()
+    acknowledgeEnd()
+  } else disarmFollow()
   remember()
 }
 
@@ -679,6 +706,7 @@ function pinToBottom() {
   el.scrollTop = el.scrollHeight
   followed = el.scrollTop
   remember()
+  acknowledgeEnd()
 }
 
 /** The same, once the update that asked for it has reached the DOM. */
@@ -821,6 +849,7 @@ watch(
     // was higher up must not be pulled to the bottom while it loads, and the
     // turns they had opened there are opened again.
     const place = id ? places.get(id) : undefined
+    acknowledgedEnd = null
     if (!place || place.pinned) armFollow()
     else disarmFollow()
     opened.value = new Set(place?.opened ?? [])
