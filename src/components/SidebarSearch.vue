@@ -7,6 +7,7 @@ import { useApp } from "@/stores/app"
 import { closeSearch, searchFocusRequest, searchScope, toggleSearchScope } from "@/stores/search"
 import { openFind } from "@/stores/find"
 import { relativeTime } from "@/utils/format"
+import Spinner from "./Spinner.vue"
 
 const app = useApp()
 const client = app.connection.client
@@ -583,7 +584,10 @@ function onWindowKeydown(event: KeyboardEvent) {
       <span class="mode-dot" :class="mode" :title="modeTitle"></span>
       <span class="heading">{{ heading }}</span>
       <span class="mode-label" :class="mode" :title="modeTitle">{{ modeLabel }}</span>
-      <span v-if="loading" class="loading">searching…</span>
+      <span v-if="loading" class="loading" role="status">
+        <Spinner :size="11" />
+        Searching…
+      </span>
       <span v-else-if="hits.length" class="count">{{ hits.length }}</span>
     </div>
 
@@ -604,48 +608,57 @@ function onWindowKeydown(event: KeyboardEvent) {
       </span>
     </div>
 
-    <div ref="resultsEl" class="results">
-      <button
-        v-for="(hit, index) in hits"
-        :key="hit.id"
-        class="result"
-        :class="{ active: index === navIndex, current: hit.id === app.sessions.currentID.value }"
-        @click="open(hit)"
-      >
-        <span class="result-line">
-          <span class="result-title">{{ hit.title }}</span>
-          <span class="result-time">{{ relativeTime(hit.updated) }}</span>
-        </span>
-        <span v-if="hit.snippet || (scope === 'all' && hit.directory)" class="result-sub">
-          <span v-if="scope === 'all' && hit.directory" class="result-project" :title="hit.directory">
-            <Folder :size="10" />
-            {{ projectLabel(hit.directory) }}
+    <div class="results-wrap">
+      <div v-if="loading" class="progress" role="progressbar" aria-label="Searching conversations"><span /></div>
+      <div ref="resultsEl" class="results" :aria-busy="loading">
+        <div v-if="loading && !hits.length" class="skeletons" aria-hidden="true">
+          <div v-for="n in 6" :key="n" class="skeleton-row">
+            <span class="skeleton-line title" />
+            <span class="skeleton-line sub" />
+          </div>
+        </div>
+        <button
+          v-for="(hit, index) in hits"
+          :key="hit.id"
+          class="result"
+          :class="{ active: index === navIndex, current: hit.id === app.sessions.currentID.value }"
+          @click="open(hit)"
+        >
+          <span class="result-line">
+            <span class="result-title">{{ hit.title }}</span>
+            <span class="result-time">{{ relativeTime(hit.updated) }}</span>
           </span>
-          <span v-if="hit.snippet" class="result-snippet">{{ hit.snippet }}</span>
-        </span>
-        <span v-if="evidenceOf(hit).length" class="result-meta">
-          <span
-            v-for="tag in evidenceOf(hit)"
-            :key="tag.kind"
-            class="meta-tag"
-            :class="tag.kind"
-            :style="{ opacity: tag.opacity }"
-            :title="tag.title"
-          >
-            {{ tag.text }}
+          <span v-if="hit.snippet || (scope === 'all' && hit.directory)" class="result-sub">
+            <span v-if="scope === 'all' && hit.directory" class="result-project" :title="hit.directory">
+              <Folder :size="10" />
+              {{ projectLabel(hit.directory) }}
+            </span>
+            <span v-if="hit.snippet" class="result-snippet">{{ hit.snippet }}</span>
           </span>
-        </span>
-      </button>
+          <span v-if="evidenceOf(hit).length" class="result-meta">
+            <span
+              v-for="tag in evidenceOf(hit)"
+              :key="tag.kind"
+              class="meta-tag"
+              :class="tag.kind"
+              :style="{ opacity: tag.opacity }"
+              :title="tag.title"
+            >
+              {{ tag.text }}
+            </span>
+          </span>
+        </button>
 
-      <p v-if="!loading && !hits.length" class="empty">
-        {{
-          query.trim()
-            ? mode === "fallback"
-              ? `No conversation titles match “${query.trim()}”, and message text is not searchable while the service is offline.`
-              : `No conversations match “${query.trim()}”${scope === "project" ? " in this project" : " in any project"}.`
-            : "No conversations yet."
-        }}
-      </p>
+        <p v-if="!loading && !hits.length" class="empty">
+          {{
+            query.trim()
+              ? mode === "fallback"
+                ? `No conversation titles match “${query.trim()}”, and message text is not searchable while the service is offline.`
+                : `No conversations match “${query.trim()}”${scope === "project" ? " in this project" : " in any project"}.`
+              : "No conversations yet."
+          }}
+        </p>
+      </div>
     </div>
 
     <footer class="search-foot">
@@ -787,6 +800,18 @@ function onWindowKeydown(event: KeyboardEvent) {
   text-transform: none;
   letter-spacing: 0;
 }
+/* Progress has to be readable at a glance: the old faint "searching…" text
+   was easy to miss while the index took a moment to answer. */
+.results-head .loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  font-weight: 500;
+}
+.results-head .loading .spinner {
+  flex: none;
+}
 .results-head .heading {
   flex: 1;
   min-width: 0;
@@ -897,6 +922,43 @@ function onWindowKeydown(event: KeyboardEvent) {
   font-weight: 600;
   color: var(--text);
 }
+.results-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* An indeterminate line across the top of the results while an answer is in
+   flight; unlike the old header text it stays visible even when the panel is
+   scrolled or the previous list is still filling the area. */
+.progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  overflow: hidden;
+  z-index: 1;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  pointer-events: none;
+}
+.progress > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: search-progress 1.1s ease-in-out infinite;
+}
+@keyframes search-progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(350%);
+  }
+}
 .results {
   flex: 1;
   min-height: 0;
@@ -905,6 +967,49 @@ function onWindowKeydown(event: KeyboardEvent) {
   flex-direction: column;
   gap: 2px;
   padding: 0 8px 12px;
+}
+/* Placeholder rows while the first answer is loading, so the empty list does
+   not read as "nothing found" during the service's startup delay. */
+.skeletons {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+}
+.skeleton-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 9px 10px;
+}
+.skeleton-line {
+  display: block;
+  height: 10px;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    var(--bg-hover) 25%,
+    color-mix(in srgb, var(--bg-hover) 55%, var(--text-faint)) 50%,
+    var(--bg-hover) 75%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.3s linear infinite;
+}
+.skeleton-line.title {
+  width: 62%;
+}
+.skeleton-line.sub {
+  width: 38%;
+  height: 8px;
+  opacity: 0.7;
+}
+@keyframes skeleton-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
 }
 .result {
   display: flex;
